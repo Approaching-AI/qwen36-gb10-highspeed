@@ -1,0 +1,29 @@
+[
+  {
+    "completion_tokens": 512,
+    "decode_tps": 73.70116101754813,
+    "prefill_tps": 8305.781199817311,
+    "prompt_tokens": 65536,
+    "request": 0,
+    "round": 1,
+    "ttft_ms": 7890.407708
+  },
+  {
+    "completion_tokens": 512,
+    "decode_tps": 73.8462681476821,
+    "prefill_tps": 8279.533550065511,
+    "prompt_tokens": 65536,
+    "request": 0,
+    "round": 2,
+    "ttft_ms": 7915.421757
+  },
+  {
+    "completion_tokens": 512,
+    "decode_tps": 73.80338834423567,
+    "prefill_tps": 8294.742187483806,
+    "prompt_tokens": 65536,
+    "request": 0,
+    "round": 3,
+    "ttft_ms": 7900.908614000001
+  }
+]

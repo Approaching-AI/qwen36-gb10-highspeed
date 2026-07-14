@@ -1,0 +1,31 @@
+{
+  "evaluation": {
+    "cv": {
+      "decode_tps": 0.0010904871659455629,
+      "prefill_tps": 0.001951433563734348,
+      "ttft_ms": 0.001070597460898758
+    },
+    "medians": {
+      "decode_tps": 74.59870249548247,
+      "prefill_tps": 4262.99409807642,
+      "ttft_ms": 24815.927533000002
+    },
+    "status": "PRIVATE_REFERENCE_VALIDATED"
+  },
+  "profile": "cache-on",
+  "status": "PRIVATE_REFERENCE_VALIDATED",
+  "supplemental_evaluation": {
+    "cv": {
+      "decode_tps": 0.000824964808698531,
+      "prefill_tps": 0.0012974889076934107,
+      "ttft_ms": 0.0012978130456533672
+    },
+    "medians": {
+      "decode_tps": 73.80338834423567,
+      "prefill_tps": 8294.742187483806,
+      "ttft_ms": 7900.908614000001
+    },
+    "status": "PRIVATE_REFERENCE_VALIDATED"
+  },
+  "supplemental_result_file": "cache-hit-raw.json"
+}

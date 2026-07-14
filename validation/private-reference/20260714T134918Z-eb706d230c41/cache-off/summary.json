@@ -1,0 +1,19 @@
+{
+  "evaluation": {
+    "cv": {
+      "decode_tps": 0.0012635359580311658,
+      "prefill_tps": 0.0018332772230184697,
+      "ttft_ms": 0.005919091290887627
+    },
+    "medians": {
+      "decode_tps": 74.07958192761424,
+      "prefill_tps": 4226.181122428368,
+      "ttft_ms": 25057.3594175
+    },
+    "status": "PRIVATE_REFERENCE_VALIDATED"
+  },
+  "profile": "cache-off",
+  "status": "PRIVATE_REFERENCE_VALIDATED",
+  "supplemental_evaluation": null,
+  "supplemental_result_file": null
+}

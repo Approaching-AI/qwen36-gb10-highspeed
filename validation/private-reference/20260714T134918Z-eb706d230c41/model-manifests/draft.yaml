@@ -1,0 +1,13 @@
+schema_version: 1
+model: draft
+directory: Qwen3.6-35B-A3B-DFlash
+files:
+- path: config.json
+  size: 1324
+  sha256: d2be70579f0b8e7b109e776dbf14bd88ac5be115d2dabbb20e6373988939f410
+- path: dflash.py
+  size: 8345
+  sha256: 80d58268f8839a22cad42516cc95d127b79fca194d25ee7a8cc4d610bc8f560e
+- path: model.safetensors
+  size: 948000184
+  sha256: 6db5c712b4f3d924026162ad1aedf7fd1fef32437690451137f967d9b7160144

@@ -1,0 +1,84 @@
+{
+  "candidate_id": "20260714T134918Z-eb706d230c41",
+  "git_branch": "main",
+  "git_commit": "eb706d230c41bb007c36f7a77ef16c601677a62f",
+  "hardware": {
+    "device_identity_salt": "897aa52062f351b345c42016e5fe952666f4d3e746a1913e169b4600d1a1cf56"
+  },
+  "image": {
+    "image_id": "sha256:6e2017107bec9756a8a68eefabe5c05d4cc26115b9bea3af1d3003d003bdf3e0",
+    "labels": {
+      "ai.sglang.build.commit": "5a15cde858ea09b77116212a39356f2fc51b8584",
+      "ai.sglang.build.url": "https://github.com/sgl-project/sglang/actions/runs/26328908295",
+      "ai.sglang.image.tag": "lmsysorg/sglang:v0.5.12.post1-runtime",
+      "com.nvidia.cudnn.version": "9.13.0.50-1",
+      "io.qwen36.base.image": "docker.io/lmsysorg/sglang@sha256:f9860e7a07845585ccf082ec97bba712086bf10ef9ddaa317085a4a0316a4b8e",
+      "io.qwen36.sglang.commit": "5a15cde858ea09b77116212a39356f2fc51b8584",
+      "maintainer": "NVIDIA CORPORATION <cudatools@nvidia.com>",
+      "org.opencontainers.image.ref.name": "ubuntu",
+      "org.opencontainers.image.revision": "eb706d230c41bb007c36f7a77ef16c601677a62f",
+      "org.opencontainers.image.source": "https://github.com/Approaching-AI/qwen36-gb10-highspeed",
+      "org.opencontainers.image.url": "https://github.com/sgl-project/sglang/actions/runs/26328908295",
+      "org.opencontainers.image.version": "private-reference-v1"
+    },
+    "ref": "qwen36-gb10-highspeed:private-eb706d230c41"
+  },
+  "model_manifest_sha256": {
+    "draft": "b661771b0f3b74551e40199d632137778697873fd3322a089381a45b14da0318",
+    "main": "a5ead8f2d470657a78a5f51afa900bc5bcd30288dc22ec988b2fa110ce2b18cc"
+  },
+  "profiles": [
+    {
+      "evaluation": {
+        "cv": {
+          "decode_tps": 0.0010904871659455629,
+          "prefill_tps": 0.001951433563734348,
+          "ttft_ms": 0.001070597460898758
+        },
+        "medians": {
+          "decode_tps": 74.59870249548247,
+          "prefill_tps": 4262.99409807642,
+          "ttft_ms": 24815.927533000002
+        },
+        "status": "PRIVATE_REFERENCE_VALIDATED"
+      },
+      "profile": "cache-on",
+      "status": "PRIVATE_REFERENCE_VALIDATED",
+      "supplemental_evaluation": {
+        "cv": {
+          "decode_tps": 0.000824964808698531,
+          "prefill_tps": 0.0012974889076934107,
+          "ttft_ms": 0.0012978130456533672
+        },
+        "medians": {
+          "decode_tps": 73.80338834423567,
+          "prefill_tps": 8294.742187483806,
+          "ttft_ms": 7900.908614000001
+        },
+        "status": "PRIVATE_REFERENCE_VALIDATED"
+      }
+    },
+    {
+      "evaluation": {
+        "cv": {
+          "decode_tps": 0.0012635359580311658,
+          "prefill_tps": 0.0018332772230184697,
+          "ttft_ms": 0.005919091290887627
+        },
+        "medians": {
+          "decode_tps": 74.07958192761424,
+          "prefill_tps": 4226.181122428368,
+          "ttft_ms": 25057.3594175
+        },
+        "status": "PRIVATE_REFERENCE_VALIDATED"
+      },
+      "profile": "cache-off",
+      "status": "PRIVATE_REFERENCE_VALIDATED",
+      "supplemental_evaluation": null
+    }
+  ],
+  "public_release": false,
+  "repository": "Approaching-AI/qwen36-gb10-highspeed",
+  "schema_version": 1,
+  "status": "PRIVATE_REFERENCE_VALIDATED"
+}
