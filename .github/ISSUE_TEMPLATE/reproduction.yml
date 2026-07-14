@@ -1,0 +1,79 @@
+name: Reproduction report
+description: Report a sanitized GB10 reproduction result or failure
+title: "[reproduction] "
+labels:
+  - reproduction
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share only reviewed, sanitized evidence. Never attach model weights, secrets, full server logs, private network details, credentials, or unreviewed environment dumps.
+
+  - type: input
+    id: release
+    attributes:
+      label: Release
+      description: Exact Git tag and release-lock version, for example v1.0.0.
+      placeholder: v1.0.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Profile
+      options:
+        - cache-on
+        - cache-off
+    validations:
+      required: true
+
+  - type: dropdown
+    id: status
+    attributes:
+      label: Result status
+      options:
+        - REPRODUCED
+        - PERFORMANCE_PASS_BASELINE_DIVERGENCE
+        - NOT_REPRODUCED
+        - INVALID_RUN
+        - COMPATIBILITY_RUN
+    validations:
+      required: true
+
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Sanitized hardware fingerprint
+      description: Paste the reviewed accelerator, architecture, driver, CUDA, firmware, kernel, unified-memory, thermal, and power-supply-attestation fields. Remove host names, user names, private network values, and local paths.
+      render: json
+    validations:
+      required: true
+
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Sanitized evidence attachments
+      description: Drag in reviewed environment.json, summary.json, and report.md, or provide links. Do not attach model weights, secrets, full server logs, or private network details.
+    validations:
+      required: true
+
+  - type: textarea
+    id: observations
+    attributes:
+      label: What happened?
+      description: Include the command, expected outcome, actual outcome, and any minimal sanitized log excerpt.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety confirmation
+      options:
+        - label: I reviewed every attachment and removed model weights, secrets, full server logs, private network information, credentials, user names, host names, and absolute paths.
+          required: true
+        - label: I used an immutable release tag, release lock, and signed image digest without changing the workload or profile.
+          required: true
+    validations:
+      required: true

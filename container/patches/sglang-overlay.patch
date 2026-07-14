@@ -1,0 +1,2916 @@
+--- a/python/sglang/jit_kernel/triton/gdn_fused_proj.py
++++ b/python/sglang/jit_kernel/triton/gdn_fused_proj.py
+@@ -1,8 +1,20 @@
+ from __future__ import annotations
++
++import os
+ 
+ import torch
+ import triton
+ import triton.language as tl
++
++
++def _get_bool_env(name: str) -> bool:
++    return os.getenv(name, "").lower() in ("1", "true", "yes", "on")
++
++
++_use_blocked_contiguous_split = _get_bool_env("SGLANG_FORCE_GDN_BLOCKED_SPLIT")
++_blocked_split_block_m = int(os.getenv("SGLANG_GDN_SPLIT_BLOCK_M", "8"))
++_blocked_split_block_n = int(os.getenv("SGLANG_GDN_SPLIT_BLOCK_N", "1024"))
++_blocked_split_num_warps = int(os.getenv("SGLANG_GDN_SPLIT_NUM_WARPS", "4"))
+ 
+ # =============================================================================
+ # Fused kernel — reads INTERLEAVED input format
+@@ -254,6 +266,127 @@
+         tl.store(blk_a_st_ptr, tl.load(blk_a_ptr))
+ 
+ 
++@triton.jit
++def fused_qkvzba_split_reshape_cat_contiguous_blocked_kernel(
++    mixed_qkv,
++    z,
++    b,
++    a,
++    mixed_qkvz,
++    mixed_ba,
++    NUM_HEADS_QK: tl.constexpr,
++    NUM_HEADS_V: tl.constexpr,
++    HEAD_QK: tl.constexpr,
++    HEAD_V: tl.constexpr,
++    BLOCK_M: tl.constexpr,
++    BLOCK_N: tl.constexpr,
++):
++    pid_m, pid_n = tl.program_id(0), tl.program_id(1)
++    offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
++    offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
++
++    total_q: tl.constexpr = NUM_HEADS_QK * HEAD_QK
++    total_k: tl.constexpr = NUM_HEADS_QK * HEAD_QK
++    total_v: tl.constexpr = NUM_HEADS_V * HEAD_V
++    qkv_dim: tl.constexpr = total_q + total_k + total_v
++    total_qkvz: tl.constexpr = qkv_dim + total_v
++    total_ba: tl.constexpr = NUM_HEADS_V * 2
++
++    qkvz_mask = offs_n[None, :] < total_qkvz
++    qkvz_vals = tl.load(
++        mixed_qkvz + offs_m[:, None] * total_qkvz + offs_n[None, :],
++        mask=qkvz_mask,
++        other=0.0,
++    )
++
++    qkv_mask = offs_n[None, :] < qkv_dim
++    tl.store(
++        mixed_qkv + offs_m[:, None] * qkv_dim + offs_n[None, :],
++        qkvz_vals,
++        mask=qkv_mask,
++    )
++
++    z_col = offs_n - qkv_dim
++    z_mask = (offs_n[None, :] >= qkv_dim) & (offs_n[None, :] < total_qkvz)
++    tl.store(
++        z + offs_m[:, None] * total_v + z_col[None, :],
++        qkvz_vals,
++        mask=z_mask,
++    )
++
++    ba_mask = offs_n[None, :] < total_ba
++    ba_vals = tl.load(
++        mixed_ba + offs_m[:, None] * total_ba + offs_n[None, :],
++        mask=ba_mask,
++        other=0.0,
++    )
++
++    b_mask = offs_n[None, :] < NUM_HEADS_V
++    tl.store(
++        b + offs_m[:, None] * NUM_HEADS_V + offs_n[None, :],
++        ba_vals,
++        mask=b_mask,
++    )
++
++    a_col = offs_n - NUM_HEADS_V
++    a_mask = (offs_n[None, :] >= NUM_HEADS_V) & (offs_n[None, :] < total_ba)
++    tl.store(
++        a + offs_m[:, None] * NUM_HEADS_V + a_col[None, :],
++        ba_vals,
++        mask=a_mask,
++    )
++
++
++def fused_qkvzba_split_reshape_cat_contiguous_blocked(
++    mixed_qkvz,
++    mixed_ba,
++    num_heads_qk,
++    num_heads_v,
++    head_qk,
++    head_v,
++    block_m: int = 8,
++    block_n: int = 1024,
++    num_warps: int = 4,
++):
++    batch, seq_len = mixed_qkvz.shape[0], 1
++    qkv_dim_t = num_heads_qk * head_qk * 2 + num_heads_v * head_v
++    total_qkvz = qkv_dim_t + num_heads_v * head_v
++    mixed_qkv = torch.empty(
++        [batch * seq_len, qkv_dim_t],
++        dtype=mixed_qkvz.dtype,
++        device=mixed_qkvz.device,
++    )
++    z = torch.empty(
++        [batch * seq_len, num_heads_v, head_v],
++        dtype=mixed_qkvz.dtype,
++        device=mixed_qkvz.device,
++    )
++    b = torch.empty(
++        [batch * seq_len, num_heads_v],
++        dtype=mixed_ba.dtype,
++        device=mixed_ba.device,
++    )
++    a = torch.empty_like(b)
++    grid = (triton.cdiv(batch * seq_len, block_m), triton.cdiv(total_qkvz, block_n))
++    fused_qkvzba_split_reshape_cat_contiguous_blocked_kernel[grid](
++        mixed_qkv,
++        z,
++        b,
++        a,
++        mixed_qkvz,
++        mixed_ba,
++        num_heads_qk,
++        num_heads_v,
++        head_qk,
++        head_v,
++        block_m,
++        block_n,
++        num_warps=num_warps,
++        num_stages=3,
++    )
++    return mixed_qkv, z, b, a
++
++
+ def fused_qkvzba_split_reshape_cat_contiguous(
+     mixed_qkvz,
+     mixed_ba,
+@@ -275,6 +408,22 @@
+         a: [num_v_heads]
+     """
+     batch, seq_len = mixed_qkvz.shape[0], 1
++    if (
++        _use_blocked_contiguous_split
++        and (batch * seq_len) % _blocked_split_block_m == 0
++    ):
++        return fused_qkvzba_split_reshape_cat_contiguous_blocked(
++            mixed_qkvz,
++            mixed_ba,
++            num_heads_qk,
++            num_heads_v,
++            head_qk,
++            head_v,
++            block_m=_blocked_split_block_m,
++            block_n=_blocked_split_block_n,
++            num_warps=_blocked_split_num_warps,
++        )
++
+     qkv_dim_t = num_heads_qk * head_qk * 2 + num_heads_v * head_v
+     mixed_qkv = torch.empty(
+         [batch * seq_len, qkv_dim_t],
+--- a/python/sglang/srt/environ.py
++++ b/python/sglang/srt/environ.py
+@@ -252,6 +252,10 @@
+     # Scheduler: others:
+     SGLANG_EMPTY_CACHE_INTERVAL = EnvFloat(-1)  # in seconds. Set if you observe high memory accumulation over a long serving period.
+     SGLANG_DISABLE_CONSECUTIVE_PREFILL_OVERLAP = EnvBool(False)
++    SGLANG_QWEN36_SKIP_CHUNKED_PREFILL_CPU_COPY = EnvBool(False)
++    SGLANG_QWEN36_ELIDE_CHUNKED_PREFILL_D2H_COPY = EnvBool(False)
++    SGLANG_QWEN36_WAIT_CHUNKED_PREFILL_FORWARD_DONE = EnvBool(False)
++    SGLANG_QWEN36_CHUNK_FORWARD_PROFILER_ALIGNMENT = EnvBool(False)
+     SGLANG_SCHEDULER_MAX_RECV_PER_POLL = EnvInt(-1)
+     SGLANG_EXPERIMENTAL_CPP_RADIX_TREE = EnvBool(False)
+     SGLANG_RADIX_FORCE_MISS = EnvBool(False)
+--- a/python/sglang/srt/eplb/expert_distribution.py
++++ b/python/sglang/srt/eplb/expert_distribution.py
+@@ -92,6 +92,9 @@
+     def on_select_experts(self, topk_ids: torch.Tensor):
+         pass
+ 
++    def on_expert_counts(self, expert_counts: torch.Tensor):
++        pass
++
+     def on_deepep_dispatch_normal(
+         self,
+         local_physical_count_of_layer: List[int],
+@@ -202,6 +205,9 @@
+ 
+     def on_select_experts(self, topk_ids: torch.Tensor):
+         self._on_hook("on_select_experts", topk_ids=topk_ids)
++
++    def on_expert_counts(self, expert_counts: torch.Tensor):
++        self._on_hook("on_expert_counts", expert_counts=expert_counts)
+ 
+     def on_deepep_dispatch_normal(
+         self,
+@@ -335,6 +341,9 @@
+         pass
+ 
+     def on_select_experts(self, layer_idx: int, topk_ids: torch.Tensor):
++        pass
++
++    def on_expert_counts(self, layer_idx: int, expert_counts: torch.Tensor):
+         pass
+ 
+     def on_deepep_dispatch_normal(
+@@ -520,6 +529,12 @@
+         mask = topk_ids != -1
+         self._data[layer_idx, :].scatter_add_(
+             dim=0, index=topk_ids.masked_fill(~mask, 0).long(), src=mask.int()
++        )
++
++    def on_expert_counts(self, layer_idx: int, expert_counts: torch.Tensor):
++        count_len = min(expert_counts.numel(), self._data.shape[1])
++        self._data[layer_idx, :count_len] += expert_counts[:count_len].to(
++            self._data.dtype
+         )
+ 
+ 
+--- a/python/sglang/srt/layers/attention/attention_registry.py
++++ b/python/sglang/srt/layers/attention/attention_registry.py
+@@ -1,4 +1,5 @@
+ import logging
++import os
+ from typing import TYPE_CHECKING
+ 
+ from sglang.srt.configs.linear_attn_model_registry import (
+@@ -250,12 +251,19 @@
+         initialize_linear_attn_config(runner.server_args)
+         if runner.hybrid_gdn_config is not None:
+             if is_blackwell():
++                allow_torch_native = (
++                    os.getenv("SGLANG_ALLOW_TORCH_NATIVE_HYBRID_GDN") == "1"
++                )
+                 assert (
+                     runner.server_args.attention_backend == "triton"
+                     or runner.server_args.attention_backend == "trtllm_mha"
+                     or runner.server_args.attention_backend == "fa4"
+                     or runner.server_args.attention_backend == "flashinfer"
+-                ), "triton, trtllm_mha, fa4, or flashinfer backend are the only supported backends on Blackwell GPUs for hybrid GDN models, use --attention-backend to specify the backend."
++                    or (
++                        allow_torch_native
++                        and runner.server_args.attention_backend == "torch_native"
++                    )
++                ), "triton, trtllm_mha, fa4, or flashinfer backend are the only supported backends on Blackwell GPUs for hybrid GDN models by default; set SGLANG_ALLOW_TORCH_NATIVE_HYBRID_GDN=1 to smoke torch_native explicitly."
+             if is_npu():
+                 assert (
+                     runner.server_args.attention_backend == "ascend"
+--- a/python/sglang/srt/layers/attention/fla/chunk_delta_h.py
++++ b/python/sglang/srt/layers/attention/fla/chunk_delta_h.py
+@@ -15,6 +15,7 @@
+ from sglang.srt.layers.attention.fla.op import exp, safe_exp
+ from sglang.srt.layers.attention.fla.utils import (
+     autotune_cache_kwargs,
++    get_gdn_triton_flag,
+     is_nvidia_hopper,
+ )
+ 
+@@ -33,7 +34,13 @@
+     # NT_BUCKET is kept in the autotune key for forward-compatibility (allows
+     # future per-bucket configs once the kernel is refactored to write final
+     # state to a separate output buffer).
+-    configs=[triton.Config({"BV": 32}, num_warps=4, num_stages=2)],
++    configs=[
++        triton.Config(
++            {"BV": get_gdn_triton_flag("state_bv", 32, {16, 32, 64})},
++            num_warps=get_gdn_triton_flag("state_num_warps", 4, {1, 2, 4, 8}),
++            num_stages=get_gdn_triton_flag("state_num_stages", 2, {2, 3, 4}),
++        )
++    ],
+     key=["H", "K", "V", "BT", "USE_GK", "NT_BUCKET"],
+     **autotune_cache_kwargs,
+ )
+--- a/python/sglang/srt/layers/attention/fla/chunk_o.py
++++ b/python/sglang/srt/layers/attention/fla/chunk_o.py
+@@ -11,6 +11,7 @@
+ from sglang.srt.layers.attention.fla.index import prepare_chunk_indices
+ from sglang.srt.layers.attention.fla.op import exp, safe_exp
+ from sglang.srt.layers.attention.fla.utils import check_shared_mem, is_nvidia_hopper
++from sglang.srt.layers.attention.fla.utils import get_gdn_triton_flag
+ 
+ BKV_LIST = [64, 128] if check_shared_mem() else [32, 64]
+ NUM_WARPS = [2, 4] if is_nvidia_hopper else [2, 4, 8]
+@@ -164,11 +165,11 @@
+         K=K,
+         V=V,
+         BT=BT,
+-        BK=128,
+-        BV=64,
++        BK=get_gdn_triton_flag("output_bk", 128, {32, 64, 128}),
++        BV=get_gdn_triton_flag("output_bv", 64, {32, 64, 128}),
+         USE_G=g is not None,
+         IS_VARLEN=cu_seqlens is not None,
+-        num_warps=4,
+-        num_stages=2,
++        num_warps=get_gdn_triton_flag("output_num_warps", 4, {1, 2, 4, 8}),
++        num_stages=get_gdn_triton_flag("output_num_stages", 2, {2, 3, 4}),
+     )
+     return o
+--- a/python/sglang/srt/layers/attention/fla/utils.py
++++ b/python/sglang/srt/layers/attention/fla/utils.py
+@@ -4,6 +4,7 @@
+ import contextlib
+ import functools
+ import inspect
++import json
+ import logging
+ import os
+ import sys
+@@ -98,6 +99,39 @@
+ 
+ 
+ SUPPRESS_LEVEL = int(os.getenv("GDN_RECOMPUTE_SUPPRESS_LEVEL", "0"))
++
++
++@lru_cache(maxsize=1)
++def get_gdn_triton_flags() -> Dict[str, Any]:
++    raw = os.getenv("SGLANG_GDN_TRITON_FLAGS", "").strip()
++    if not raw:
++        return {}
++    try:
++        flags = json.loads(raw)
++    except json.JSONDecodeError as err:
++        raise ValueError(
++            f"SGLANG_GDN_TRITON_FLAGS must be a JSON object: {raw!r}"
++        ) from err
++    if not isinstance(flags, dict):
++        raise ValueError("SGLANG_GDN_TRITON_FLAGS must be a JSON object")
++    return flags
++
++
++def get_gdn_triton_flag(
++    name: str, default: int, allowed_values: Optional[set[int]] = None
++) -> int:
++    value = get_gdn_triton_flags().get(name, default)
++    try:
++        value = int(value)
++    except (TypeError, ValueError) as err:
++        raise ValueError(f"SGLANG_GDN_TRITON_FLAGS[{name!r}] must be an int") from err
++    if allowed_values is not None and value not in allowed_values:
++        allowed = ", ".join(str(v) for v in sorted(allowed_values))
++        raise ValueError(
++            f"SGLANG_GDN_TRITON_FLAGS[{name!r}] must be one of {{{allowed}}}; "
++            f"got {value}"
++        )
++    return value
+ 
+ 
+ def tensor_cache(fn: Callable[..., torch.Tensor]) -> Callable[..., torch.Tensor]:
+--- a/python/sglang/srt/layers/attention/fla/wy_fast.py
++++ b/python/sglang/srt/layers/attention/fla/wy_fast.py
+@@ -9,6 +9,7 @@
+ import triton.language as tl
+ 
+ from sglang.srt.layers.attention.fla.index import prepare_chunk_indices
++from sglang.srt.layers.attention.fla.utils import get_gdn_triton_flag
+ 
+ 
+ # @triton.autotune(
+@@ -124,8 +125,8 @@
+     if chunk_indices is None and cu_seqlens is not None:
+         chunk_indices = prepare_chunk_indices(cu_seqlens, BT)
+     NT = triton.cdiv(T, BT) if cu_seqlens is None else len(chunk_indices)
+-    BK = 64
+-    BV = 64
++    BK = get_gdn_triton_flag("recompute_bk", 64, {32, 64, 128})
++    BV = get_gdn_triton_flag("recompute_bv", 64, {32, 64, 128})
+     u = torch.empty_like(v)
+     w = k.new_empty(B, T, H, K)
+     recompute_w_u_fwd_kernel[(NT, B * H)](
+@@ -147,8 +148,8 @@
+         BK=BK,
+         BV=BV,
+         IS_VARLEN=cu_seqlens is not None,
+-        num_warps=4,
+-        num_stages=3,
++        num_warps=get_gdn_triton_flag("recompute_num_warps", 4, {1, 2, 4, 8}),
++        num_stages=get_gdn_triton_flag("recompute_num_stages", 3, {2, 3, 4}),
+     )
+     return w, u
+ 
+--- a/python/sglang/srt/layers/attention/flashinfer_backend.py
++++ b/python/sglang/srt/layers/attention/flashinfer_backend.py
+@@ -181,16 +181,21 @@
+         self.prefill_split_tile_size = None
+         self.decode_split_tile_size = None
+         self.disable_cuda_graph_kv_split = False
++        prefill_split_tile_size_override = (
++            get_int_env_var("SGLANG_FLASHINFER_PREFILL_SPLIT_TILE_SIZE", 0)
++            if os.getenv("SGLANG_FLASHINFER_PREFILL_SPLIT_TILE_SIZE")
++            else None
++        )
+         if self.enable_deterministic:
+             self.decode_use_tensor_cores = True
+-            self.prefill_split_tile_size = get_int_env_var(
+-                "SGLANG_FLASHINFER_PREFILL_SPLIT_TILE_SIZE", 4096
+-            )
++            self.prefill_split_tile_size = prefill_split_tile_size_override or 4096
+             self.decode_split_tile_size = get_int_env_var(
+                 "SGLANG_FLASHINFER_DECODE_SPLIT_TILE_SIZE", 2048
+             )
+             self.disable_cuda_graph_kv_split = True
+             envs.SGLANG_FLASHINFER_WORKSPACE_SIZE.set(2048 * 1024 * 1024)
++        elif prefill_split_tile_size_override is not None:
++            self.prefill_split_tile_size = prefill_split_tile_size_override
+ 
+         self.use_paged = envs.SGLANG_FLASHINFER_USE_PAGED.get()
+ 
+--- a/python/sglang/srt/layers/attention/linear/kernels/gdn_flashinfer.py
++++ b/python/sglang/srt/layers/attention/linear/kernels/gdn_flashinfer.py
+@@ -188,12 +188,12 @@
+         **kwargs,
+     ) -> tuple:
+         if self.use_state_pool:
+-            raise NotImplementedError(
+-                "FlashInfer GDN prefill is not supported on SM100+. "
+-                "Use --linear-attn-prefill-backend triton."
+-            )
+-
+-        # SM90: chunked prefill using FlashInfer GDN prefill kernel.
++            logger.warning(
++                "Using experimental FlashInfer GDN prefill on SM100+/SM12x "
++                "with gathered initial states."
++            )
++
++        # Chunked prefill using FlashInfer GDN prefill kernel.
+         from sglang.srt.layers.attention.fla.l2norm import l2norm_fwd
+ 
+         total_seq_len = q.shape[1]
+--- a/python/sglang/srt/layers/attention/torch_native_backend.py
++++ b/python/sglang/srt/layers/attention/torch_native_backend.py
+@@ -1,9 +1,13 @@
+ from __future__ import annotations
+ 
++import os
++from contextlib import nullcontext
+ from typing import TYPE_CHECKING
+ 
+ import torch
+ from torch.nn.functional import scaled_dot_product_attention
++from torch.nn.attention import SDPBackend, sdpa_kernel
++from torch.nn.attention.bias import causal_lower_right
+ 
+ from sglang.srt.layers.attention.base_attn_backend import AttentionBackend
+ from sglang.srt.layers.radix_attention import AttentionType
+@@ -12,6 +16,52 @@
+ if TYPE_CHECKING:
+     from sglang.srt.layers.radix_attention import RadixAttention
+     from sglang.srt.model_executor.model_runner import ModelRunner
++
++
++SDPA_BACKEND_MAP = {
++    "flash": SDPBackend.FLASH_ATTENTION,
++    "cudnn": SDPBackend.CUDNN_ATTENTION,
++    "efficient": SDPBackend.EFFICIENT_ATTENTION,
++    "math": SDPBackend.MATH,
++}
++
++
++def forced_sdpa_kernel_context():
++    backend_name = os.getenv("SGLANG_TORCH_NATIVE_SDPA_BACKEND", "").lower()
++    if not backend_name:
++        return nullcontext()
++    backend = SDPA_BACKEND_MAP.get(backend_name)
++    if backend is None:
++        raise ValueError(
++            f"Unknown SGLANG_TORCH_NATIVE_SDPA_BACKEND={backend_name!r}; "
++            f"expected one of {sorted(SDPA_BACKEND_MAP)}"
++        )
++    return sdpa_kernel(backend)
++
++
++def maybe_omit_default_sdpa_scale(scaling, head_dim: int):
++    if os.getenv("SGLANG_TORCH_NATIVE_SDPA_OMIT_DEFAULT_SCALE") != "1":
++        return scaling
++    if scaling is None:
++        return None
++    default_scale = head_dim**-0.5
++    try:
++        if abs(float(scaling) - default_scale) <= 1e-12:
++            return None
++    except (TypeError, ValueError):
++        pass
++    return scaling
++
++
++def use_cpu_lens_for_sdpa_extend():
++    return os.getenv("SGLANG_TORCH_NATIVE_SDPA_CPU_LENS") == "1"
++
++
++def cpu_len_at(values, idx: int) -> int:
++    value = values[idx]
++    if torch.is_tensor(value):
++        return int(value.item())
++    return int(value)
+ 
+ 
+ class TorchNativeAttnBackend(AttentionBackend):
+@@ -35,6 +85,9 @@
+         seq_lens: torch.Tensor,
+         extend_prefix_lens: torch.Tensor,
+         extend_seq_lens: torch.Tensor,
++        seq_lens_cpu=None,
++        extend_prefix_lens_cpu=None,
++        extend_seq_lens_cpu=None,
+         scaling=None,
+         enable_gqa=False,
+         causal=False,
+@@ -61,6 +114,12 @@
+ 
+         assert seq_lens.shape[0] == extend_prefix_lens.shape[0]
+         assert seq_lens.shape[0] == extend_seq_lens.shape[0]
++        use_cpu_lens = (
++            use_cpu_lens_for_sdpa_extend()
++            and seq_lens_cpu is not None
++            and extend_prefix_lens_cpu is not None
++            and extend_seq_lens_cpu is not None
++        )
+ 
+         # [num_tokens, num_heads, head_size] -> [num_heads, num_tokens, head_size]
+         query = query.movedim(0, query.dim() - 2)
+@@ -70,21 +129,19 @@
+             # TODO: this loop process a sequence per iter, this is inefficient.
+             # Need optimize the performance later.
+ 
+-            extend_seq_len_q = extend_seq_lens[seq_idx]
+-            prefill_seq_len_q = extend_prefix_lens[seq_idx]
+-
+-            seq_len_kv = seq_lens[seq_idx]
++            if use_cpu_lens:
++                extend_seq_len_q = cpu_len_at(extend_seq_lens_cpu, seq_idx)
++                prefill_seq_len_q = cpu_len_at(extend_prefix_lens_cpu, seq_idx)
++                seq_len_kv = cpu_len_at(seq_lens_cpu, seq_idx)
++            else:
++                extend_seq_len_q = extend_seq_lens[seq_idx]
++                prefill_seq_len_q = extend_prefix_lens[seq_idx]
++                seq_len_kv = seq_lens[seq_idx]
++
+             end_q = start_q + extend_seq_len_q
+             end_kv = start_kv + seq_len_kv
+ 
+             per_req_query = query[:, start_q:end_q, :]
+-            per_req_query_redudant = torch.empty(
+-                (per_req_query.shape[0], seq_len_kv, per_req_query.shape[2]),
+-                dtype=per_req_query.dtype,
+-                device=per_req_query.device,
+-            )
+-
+-            per_req_query_redudant[:, prefill_seq_len_q:, :] = per_req_query
+ 
+             # get key and value from cache. per_req_tokens contains the kv cache
+             # index for each token in the sequence.
+@@ -98,19 +155,51 @@
+                 per_req_key = per_req_key.to(per_req_query.dtype)
+                 per_req_value = per_req_value.to(per_req_query.dtype)
+ 
+-            per_req_out_redudant = (
+-                scaled_dot_product_attention(
+-                    per_req_query_redudant.unsqueeze(0),
+-                    per_req_key.unsqueeze(0),
+-                    per_req_value.unsqueeze(0),
+-                    enable_gqa=enable_gqa,
+-                    scale=scaling,
+-                    is_causal=causal,
+-                )
+-                .squeeze(0)
+-                .movedim(query.dim() - 2, 0)
+-            )
+-            output[start_q:end_q, :, :] = per_req_out_redudant[prefill_seq_len_q:, :, :]
++            if causal and os.getenv("SGLANG_TORCH_NATIVE_SDPA_LOWER_RIGHT") == "1":
++                attn_mask = causal_lower_right(
++                    int(extend_seq_len_q),
++                    int(seq_len_kv),
++                )
++                sdpa_scale = maybe_omit_default_sdpa_scale(
++                    scaling, per_req_query.shape[-1]
++                )
++                with forced_sdpa_kernel_context():
++                    per_req_out = scaled_dot_product_attention(
++                        per_req_query.unsqueeze(0),
++                        per_req_key.unsqueeze(0),
++                        per_req_value.unsqueeze(0),
++                        attn_mask=attn_mask,
++                        enable_gqa=enable_gqa,
++                        scale=sdpa_scale,
++                    )
++                output[start_q:end_q, :, :] = per_req_out.squeeze(0).movedim(
++                    query.dim() - 2, 0
++                )
++            else:
++                per_req_query_redudant = torch.empty(
++                    (per_req_query.shape[0], seq_len_kv, per_req_query.shape[2]),
++                    dtype=per_req_query.dtype,
++                    device=per_req_query.device,
++                )
++                per_req_query_redudant[:, prefill_seq_len_q:, :] = per_req_query
++                sdpa_scale = maybe_omit_default_sdpa_scale(
++                    scaling, per_req_query.shape[-1]
++                )
++                per_req_out_redudant = (
++                    scaled_dot_product_attention(
++                        per_req_query_redudant.unsqueeze(0),
++                        per_req_key.unsqueeze(0),
++                        per_req_value.unsqueeze(0),
++                        enable_gqa=enable_gqa,
++                        scale=sdpa_scale,
++                        is_causal=causal,
++                    )
++                    .squeeze(0)
++                    .movedim(query.dim() - 2, 0)
++                )
++                output[start_q:end_q, :, :] = per_req_out_redudant[
++                    prefill_seq_len_q:, :, :
++                ]
+             start_q, start_kv = end_q, end_kv
+         return output
+ 
+@@ -172,18 +261,22 @@
+                 per_req_key = per_req_key.to(per_req_query.dtype)
+                 per_req_value = per_req_value.to(per_req_query.dtype)
+ 
+-            per_req_out = (
+-                scaled_dot_product_attention(
+-                    per_req_query.unsqueeze(0),
+-                    per_req_key.unsqueeze(0),
+-                    per_req_value.unsqueeze(0),
+-                    enable_gqa=enable_gqa,
+-                    scale=scaling,
+-                    is_causal=causal,
+-                )
+-                .squeeze(0)
+-                .movedim(query.dim() - 2, 0)
++            sdpa_scale = maybe_omit_default_sdpa_scale(
++                scaling, per_req_query.shape[-1]
+             )
++            with forced_sdpa_kernel_context():
++                per_req_out = (
++                    scaled_dot_product_attention(
++                        per_req_query.unsqueeze(0),
++                        per_req_key.unsqueeze(0),
++                        per_req_value.unsqueeze(0),
++                        enable_gqa=enable_gqa,
++                        scale=sdpa_scale,
++                        is_causal=causal,
++                    )
++                    .squeeze(0)
++                    .movedim(query.dim() - 2, 0)
++                )
+             output[start_q:end_q, :, :] = per_req_out
+             start_q, start_kv = end_q, end_kv
+ 
+@@ -230,6 +323,9 @@
+             forward_batch.seq_lens,
+             forward_batch.extend_prefix_lens,
+             forward_batch.extend_seq_lens,
++            seq_lens_cpu=forward_batch.seq_lens_cpu,
++            extend_prefix_lens_cpu=forward_batch.extend_prefix_lens_cpu,
++            extend_seq_lens_cpu=forward_batch.extend_seq_lens_cpu,
+             scaling=layer.scaling,
+             enable_gqa=use_gqa,
+             causal=causal,
+--- a/python/sglang/srt/layers/moe/fused_moe_triton/layer.py
++++ b/python/sglang/srt/layers/moe/fused_moe_triton/layer.py
+@@ -9,6 +9,8 @@
+ 
+ import torch
+ from torch.nn.parameter import UninitializedParameter
++
++logger = logging.getLogger(__name__)
+ 
+ from sglang.srt.batch_overlap.single_batch_overlap import DownGemmOverlapArgs
+ from sglang.srt.batch_overlap.two_batch_overlap import MaybeTboDeepEPDispatcher
+@@ -78,6 +80,9 @@
+ _is_cpu_amx_available = cpu_has_amx_support()
+ _is_cpu = is_cpu()
+ _use_aiter = get_bool_env_var("SGLANG_USE_AITER") and _is_hip
++_skip_moe_output_contiguous = get_bool_env_var("SGLANG_SKIP_MOE_OUTPUT_CONTIGUOUS")
++_log_moe_output_layout = get_bool_env_var("SGLANG_LOG_MOE_OUTPUT_LAYOUT")
++_moe_output_layout_logged = False
+ 
+ 
+ def create_moe_dispatcher(moe_runner_config: MoeRunnerConfig) -> BaseDispatcher:
+@@ -1078,10 +1083,21 @@
+         ):
+             final_hidden_states = self.dispatcher.combine(combine_input=combine_input)
+ 
+-            # TODO: should we add some conditions here?
+-            final_hidden_states = final_hidden_states[
+-                ..., :origin_hidden_states_dim
+-            ].contiguous()
++            final_hidden_states = final_hidden_states[..., :origin_hidden_states_dim]
++            if _log_moe_output_layout:
++                global _moe_output_layout_logged
++                if not _moe_output_layout_logged:
++                    logger.warning(
++                        "MoE output layout after combine/slice: shape=%s stride=%s contiguous=%s origin_hidden_states_dim=%s skip_contiguous=%s",
++                        tuple(final_hidden_states.shape),
++                        tuple(final_hidden_states.stride()),
++                        final_hidden_states.is_contiguous(),
++                        origin_hidden_states_dim,
++                        _skip_moe_output_contiguous,
++                    )
++                    _moe_output_layout_logged = True
++            if not _skip_moe_output_contiguous:
++                final_hidden_states = final_hidden_states.contiguous()
+ 
+         if self.reduce_results and (self.moe_tp_size > 1 or self.moe_ep_size > 1):
+             final_hidden_states = tensor_model_parallel_all_reduce(final_hidden_states)
+--- a/python/sglang/srt/layers/moe/fused_moe_triton/triton_kernels_moe.py
++++ b/python/sglang/srt/layers/moe/fused_moe_triton/triton_kernels_moe.py
+@@ -4,9 +4,14 @@
+ 
+ from __future__ import annotations
+ 
++import json
++import logging
++import os
+ from typing import TYPE_CHECKING, Optional
+ 
+ import torch
++import triton
++import triton.language as tl
+ from triton_kernels.matmul_ogs import (
+     FlexCtx,
+     FnSpecs,
+@@ -22,6 +27,8 @@
+ 
+ from sglang.srt.utils import is_cuda
+ 
++logger = logging.getLogger(__name__)
++
+ if is_cuda():
+     from sglang.jit_kernel.activation import gelu_and_mul, silu_and_mul
+ else:
+@@ -30,6 +37,169 @@
+ if TYPE_CHECKING:
+     from sglang.srt.layers.moe.moe_runner import MoeRunnerConfig
+     from sglang.srt.layers.moe.topk import TopKOutput
++
++
++def _parse_triton_kernels_constraints(env_name: str) -> Optional[dict]:
++    raw_constraints = os.getenv(env_name, "")
++    if not raw_constraints:
++        return None
++    parsed = json.loads(raw_constraints)
++    if not isinstance(parsed, dict):
++        raise ValueError(f"{env_name} must be a JSON object")
++    return parsed
++
++
++def _get_bool_env(env_name: str) -> bool:
++    return os.getenv(env_name, "").strip().lower() in ("1", "true", "yes", "on")
++
++
++_use_triton_kernels_fused_swiglu = _get_bool_env(
++    "SGLANG_TRITON_KERNELS_FUSED_SWIGLU"
++)
++if _use_triton_kernels_fused_swiglu:
++    logger.warning("Forcing triton_kernels matmul_ogs fused SwigLU epilogue")
++
++_use_preallocated_second_output = _get_bool_env(
++    "SGLANG_TRITON_KERNELS_PREALLOC_SECOND_OUTPUT"
++)
++if _use_preallocated_second_output:
++    logger.warning("Forcing triton_kernels preallocated second matmul output")
++
++
++@triton.jit(repr=lambda _: "_sglang_standard_swiglu")
++def _sglang_standard_swiglu_fn(input, alpha):
++    gate, up = tl.split(tl.reshape(input, (input.shape[0], input.shape[1] // 2, 2)))
++    gate = gate.to(tl.bfloat16).to(tl.float32)
++    up = up.to(tl.bfloat16).to(tl.float32)
++    return (gate / (1 + tl.exp(-alpha * gate))) * up
++
++
++def _maybe_set_triton_kernels_opt_flags() -> None:
++    constraints = {}
++    parsed_constraints = _parse_triton_kernels_constraints(
++        "SGLANG_TRITON_KERNELS_OPT_FLAGS"
++    )
++    if parsed_constraints:
++        constraints.update(parsed_constraints)
++
++    force_non_persistent = os.getenv(
++        "SGLANG_TRITON_KERNELS_FORCE_NON_PERSISTENT", ""
++    )
++    if force_non_persistent.lower() in ("1", "true", "yes", "on"):
++        constraints["is_persistent"] = False
++
++    if not constraints:
++        return
++
++    from triton_kernels.matmul_ogs_details.opt_flags import (
++        update_opt_flags_constraints,
++    )
++
++    update_opt_flags_constraints(constraints)
++    logger.warning("Applying triton_kernels matmul_ogs constraints: %s", constraints)
++
++
++_maybe_set_triton_kernels_opt_flags()
++
++
++def _maybe_patch_triton_kernels_arch_override() -> None:
++    arch = os.getenv("SGLANG_TRITON_KERNELS_ARCH", "").strip()
++    if not arch:
++        return
++
++    os.environ["TRITON_OVERRIDE_ARCH"] = arch
++
++    from triton_kernels.matmul_ogs_details import opt_flags
++
++    original_make_default_opt_flags_nvidia = opt_flags.make_default_opt_flags_nvidia
++
++    def make_default_opt_flags_nvidia_with_arch(*args, **kwargs):
++        flags = original_make_default_opt_flags_nvidia(*args, **kwargs)
++        flags.arch = arch
++        return flags
++
++    opt_flags.make_default_opt_flags_nvidia = make_default_opt_flags_nvidia_with_arch
++    logger.warning("Forcing triton_kernels NVIDIA/TRITON_OVERRIDE_ARCH: %s", arch)
++
++
++_maybe_patch_triton_kernels_arch_override()
++
++
++def _maybe_patch_triton_kernels_block_n_override() -> None:
++    raw_block_n = os.getenv("SGLANG_TRITON_KERNELS_BLOCK_N", "").strip()
++    if not raw_block_n:
++        return
++
++    block_n = int(raw_block_n)
++    if block_n <= 0:
++        raise ValueError("SGLANG_TRITON_KERNELS_BLOCK_N must be positive")
++
++    from triton_kernels.matmul_ogs_details.opt_flags_details import opt_flags_nvidia
++
++    def compute_block_n_override(n, arch, precision_config):
++        return block_n, block_n
++
++    opt_flags_nvidia.compute_block_n = compute_block_n_override
++    logger.warning("Forcing triton_kernels NVIDIA block_n: %s", block_n)
++
++
++_maybe_patch_triton_kernels_block_n_override()
++
++
++def _maybe_patch_triton_kernels_num_warps_override() -> None:
++    raw_num_warps = os.getenv("SGLANG_TRITON_KERNELS_NUM_WARPS", "").strip()
++    if not raw_num_warps:
++        return
++
++    num_warps = int(raw_num_warps)
++    if num_warps <= 0:
++        raise ValueError("SGLANG_TRITON_KERNELS_NUM_WARPS must be positive")
++
++    from triton_kernels.matmul_ogs_details.opt_flags_details import opt_flags_nvidia
++
++    def compute_num_warps_override(
++        block_m, block_n, is_persistent, precision_config
++    ):
++        return num_warps
++
++    opt_flags_nvidia.compute_num_warps = compute_num_warps_override
++    logger.warning("Forcing triton_kernels NVIDIA num_warps: %s", num_warps)
++
++
++_maybe_patch_triton_kernels_num_warps_override()
++
++
++_MATMUL_OGS_FIRST_CONSTRAINTS = _parse_triton_kernels_constraints(
++    "SGLANG_TRITON_KERNELS_FIRST_OPT_FLAGS"
++)
++_MATMUL_OGS_SECOND_CONSTRAINTS = _parse_triton_kernels_constraints(
++    "SGLANG_TRITON_KERNELS_SECOND_OPT_FLAGS"
++)
++_HAS_PER_MATMUL_CONSTRAINTS = (
++    _MATMUL_OGS_FIRST_CONSTRAINTS is not None
++    or _MATMUL_OGS_SECOND_CONSTRAINTS is not None
++)
++
++if _HAS_PER_MATMUL_CONSTRAINTS:
++    logger.warning(
++        "Using per-matmul triton_kernels constraints: first=%s second=%s",
++        _MATMUL_OGS_FIRST_CONSTRAINTS,
++        _MATMUL_OGS_SECOND_CONSTRAINTS,
++    )
++
++
++def _apply_matmul_ogs_constraints(constraints: Optional[dict]) -> None:
++    if not _HAS_PER_MATMUL_CONSTRAINTS:
++        return
++
++    from triton_kernels.matmul_ogs_details.opt_flags import (
++        reset_opt_flags_constraints,
++        update_opt_flags_constraints,
++    )
++
++    reset_opt_flags_constraints()
++    if constraints:
++        update_opt_flags_constraints(constraints)
+ 
+ 
+ def quantize(w, dtype, dev, **opt):
+@@ -139,37 +309,80 @@
+     if global_num_experts == -1:
+         global_num_experts = E
+ 
+-    # consistent with default implementation
+-    intermediate_cache2 = torch.empty(
+-        (M * n_expts_act, N // 2), device="cuda", dtype=dtype
+-    )
+-
+-    intermediate_cache1 = matmul_ogs(
+-        hidden_states,
+-        w1,
+-        None,
+-        routing_data,
+-        gather_indx=gather_indx,
+-        gammas=routing_data.gate_scal if apply_router_weight_on_input else None,
+-    )
+-
+-    if activation == "silu":
+-        silu_and_mul(intermediate_cache1.view(-1, N), intermediate_cache2)
+-    elif activation == "gelu":
+-        gelu_and_mul(intermediate_cache1.view(-1, N), intermediate_cache2)
++    _apply_matmul_ogs_constraints(_MATMUL_OGS_FIRST_CONSTRAINTS)
++
++    if _use_triton_kernels_fused_swiglu and activation == "silu":
++        act = FusedActivation(
++            FnSpecs(
++                "sglang_standard_swiglu",
++                _sglang_standard_swiglu_fn,
++                ("alpha",),
++                reduction_n=2,
++            ),
++            (1.0,),
++        )
++        intermediate_cache2 = torch.empty(
++            (1, M * n_expts_act, N // 2),
++            device=hidden_states.device,
++            dtype=dtype,
++        )
++        matmul_ogs(
++            hidden_states,
++            w1,
++            None,
++            routing_data,
++            gather_indx=gather_indx,
++            gammas=routing_data.gate_scal if apply_router_weight_on_input else None,
++            fused_activation=act,
++            y=intermediate_cache2,
++        )
++        intermediate_cache2 = intermediate_cache2.view(M * n_expts_act, N // 2)
+     else:
+-        raise ValueError(f"Unsupported FusedMoe activation: {activation}")
+-
+-    intermediate_cache3 = matmul_ogs(
+-        intermediate_cache2,
+-        w2,
+-        None,
+-        routing_data,
+-        scatter_indx=scatter_indx,
+-        gammas=None if apply_router_weight_on_input else routing_data.gate_scal,
+-    )
+-
+-    return intermediate_cache3
++        # consistent with default implementation
++        intermediate_cache2 = torch.empty(
++            (M * n_expts_act, N // 2), device="cuda", dtype=dtype
++        )
++        intermediate_cache1 = matmul_ogs(
++            hidden_states,
++            w1,
++            None,
++            routing_data,
++            gather_indx=gather_indx,
++            gammas=routing_data.gate_scal if apply_router_weight_on_input else None,
++        )
++
++        if activation == "silu":
++            silu_and_mul(intermediate_cache1.view(-1, N), intermediate_cache2)
++        elif activation == "gelu":
++            gelu_and_mul(intermediate_cache1.view(-1, N), intermediate_cache2)
++        else:
++            raise ValueError(f"Unsupported FusedMoe activation: {activation}")
++
++    _apply_matmul_ogs_constraints(_MATMUL_OGS_SECOND_CONSTRAINTS)
++    if _use_preallocated_second_output:
++        output = torch.empty(
++            (1, M, K), device=hidden_states.device, dtype=hidden_states.dtype
++        )
++        matmul_ogs(
++            intermediate_cache2,
++            w2,
++            None,
++            routing_data,
++            scatter_indx=scatter_indx,
++            gammas=None if apply_router_weight_on_input else routing_data.gate_scal,
++            y=output,
++        )
++        return output.view(M, K)
++    else:
++        intermediate_cache3 = matmul_ogs(
++            intermediate_cache2,
++            w2,
++            None,
++            routing_data,
++            scatter_indx=scatter_indx,
++            gammas=None if apply_router_weight_on_input else routing_data.gate_scal,
++        )
++        return intermediate_cache3
+ 
+ 
+ def triton_kernel_moe_with_bias_forward(
+--- a/python/sglang/srt/layers/moe/moe_runner/triton_kernels.py
++++ b/python/sglang/srt/layers/moe/moe_runner/triton_kernels.py
+@@ -168,11 +168,21 @@
+     hidden_states = dispatch_output.hidden_states
+     topk_output = dispatch_output.topk_output
+ 
+-    assert TopKOutputChecker.format_is_triton_kernels(
+-        topk_output
+-    ), "Triton-kernel runner expects TritonKernelTopKOutput"
+-
+-    routing_data, gather_indx, scatter_indx = topk_output
++    if TopKOutputChecker.format_is_triton_kernels(topk_output):
++        routing_data, gather_indx, scatter_indx = topk_output
++    elif TopKOutputChecker.format_is_standard(topk_output):
++        from sglang.srt.layers.moe.topk import routing_from_topk
++
++        routing_data, gather_indx, scatter_indx = routing_from_topk(
++            topk_output.topk_ids,
++            topk_output.topk_weights,
++            runner_config.num_experts,
++        )
++    else:
++        raise AssertionError(
++            "Triton-kernel runner expects TritonKernelTopKOutput or "
++            "StandardTopKOutput"
++        )
+ 
+     return TritonKernelsRunnerInput(
+         hidden_states=hidden_states,
+--- a/python/sglang/srt/layers/moe/topk.py
++++ b/python/sglang/srt/layers/moe/topk.py
+@@ -16,6 +16,7 @@
+ 
+ import logging
+ import math
++import os
+ from dataclasses import dataclass
+ from enum import IntEnum, auto
+ from typing import (
+@@ -31,6 +32,11 @@
+ import torch
+ import torch.nn.functional as F
+ 
++
++def _get_bool_env(name: str) -> bool:
++    return os.getenv(name, "").strip().lower() in ("1", "true", "yes", "on")
++
++
+ try:
+     from triton_kernels.matmul_ogs import GatherIndx, RoutingData, ScatterIndx
+     from triton_kernels.tensor import make_ragged_tensor_metadata
+@@ -61,6 +67,9 @@
+         )
+         dispatch_indx = sparse_logits.mask_metadata.row_sorted_indx
+         combine_indx = sparse_logits.mask_metadata.col_sorted_indx
++        get_global_expert_distribution_recorder().on_expert_counts(
++            sparse_logits.mask_metadata.col_sum
++        )
+         ragged_metadata = make_ragged_tensor_metadata(
+             sparse_logits.mask_metadata.col_sum, dispatch_indx.shape[0]
+         )
+@@ -70,6 +79,183 @@
+             ragged_metadata.slice_sizes,
+             logits.shape[-1],
+             n_expts_act,
++            ragged_metadata,
++        )
++        gather_indx = GatherIndx(combine_indx, dispatch_indx)
++        scatter_indx = ScatterIndx(dispatch_indx, combine_indx)
++        return routing_data, gather_indx, scatter_indx
++
++    def routing_from_topk(topk_ids, topk_weights, n_expts_tot):
++        n_expts_act = topk_ids.shape[1]
++        flat_ids = topk_ids.to(torch.int64).flatten()
++        combine_indx = torch.argsort(flat_ids, stable=True).to(torch.int32)
++        dispatch_indx = torch.empty_like(combine_indx)
++        dispatch_indx[combine_indx.to(torch.int64)] = torch.arange(
++            combine_indx.numel(),
++            device=combine_indx.device,
++            dtype=torch.int32,
++        )
++        col_sum = torch.zeros(
++            (n_expts_tot,),
++            device=topk_weights.device,
++            dtype=torch.int32,
++        )
++        col_sum.scatter_add_(
++            0,
++            flat_ids,
++            torch.ones_like(flat_ids, dtype=torch.int32),
++        )
++        ragged_metadata = make_ragged_tensor_metadata(
++            col_sum, dispatch_indx.shape[0]
++        )
++        gate_scal = topk_weights.flatten()[combine_indx.to(torch.int64)]
++        routing_data = RoutingData(
++            gate_scal,
++            ragged_metadata.slice_sizes,
++            n_expts_tot,
++            n_expts_act,
++            ragged_metadata,
++        )
++        gather_indx = GatherIndx(combine_indx, dispatch_indx)
++        scatter_indx = ScatterIndx(dispatch_indx, combine_indx)
++        return routing_data, gather_indx, scatter_indx
++
++    def append_shared_to_triton_kernel_routing(
++        routing_data,
++        gather_indx,
++        scatter_indx,
++        shared_weights,
++        num_fused_shared_experts,
++    ):
++        n_shared = int(num_fused_shared_experts)
++        if n_shared <= 0:
++            return routing_data, gather_indx, scatter_indx
++
++        n_routed_selected = int(routing_data.n_expts_act)
++        n_total_selected = n_routed_selected + n_shared
++        n_routed_experts = int(routing_data.n_expts_tot)
++
++        shared_weights_2d = shared_weights.to(routing_data.gate_scal.dtype)
++        if shared_weights_2d.ndim == 1:
++            shared_weights_2d = shared_weights_2d.unsqueeze(-1)
++        tokens = shared_weights_2d.shape[0]
++        if shared_weights_2d.shape[1] < n_shared:
++            shared_weights_2d = shared_weights_2d.expand(tokens, n_shared)
++        elif shared_weights_2d.shape[1] > n_shared:
++            shared_weights_2d = shared_weights_2d[:, :n_shared]
++        shared_weights_2d = shared_weights_2d.contiguous()
++
++        if n_shared == 1 and _get_bool_env("SGLANG_TRITON_KERNELS_FAST_SHARED_APPEND"):
++            old_combine = gather_indx.src_indx.to(torch.int64)
++            old_count = old_combine.numel()
++            token_ids = old_combine // n_routed_selected
++
++            combine_indx = torch.empty(
++                (old_count + tokens,),
++                device=old_combine.device,
++                dtype=torch.int32,
++            )
++            combine_indx[:old_count] = (old_combine + token_ids).to(torch.int32)
++            combine_indx[old_count:] = torch.arange(
++                n_routed_selected,
++                tokens * n_total_selected,
++                n_total_selected,
++                device=old_combine.device,
++                dtype=torch.int32,
++            )
++
++            dispatch_indx = torch.empty(
++                (tokens * n_total_selected,),
++                device=combine_indx.device,
++                dtype=torch.int32,
++            )
++            dispatch_indx[combine_indx.to(torch.int64)] = torch.arange(
++                combine_indx.numel(),
++                device=combine_indx.device,
++                dtype=torch.int32,
++            )
++
++            col_sum = torch.empty(
++                (n_routed_experts + 1,),
++                device=routing_data.expt_hist.device,
++                dtype=torch.int32,
++            )
++            col_sum[:n_routed_experts] = routing_data.expt_hist
++            col_sum[n_routed_experts:] = torch.full(
++                (1,),
++                tokens,
++                device=routing_data.expt_hist.device,
++                dtype=torch.int32,
++            )
++            ragged_metadata = make_ragged_tensor_metadata(
++                col_sum, dispatch_indx.shape[0]
++            )
++
++            gate_scal = torch.empty(
++                (routing_data.gate_scal.numel() + tokens,),
++                device=routing_data.gate_scal.device,
++                dtype=routing_data.gate_scal.dtype,
++            )
++            gate_scal[: routing_data.gate_scal.numel()] = routing_data.gate_scal
++            gate_scal[routing_data.gate_scal.numel() :] = shared_weights_2d.reshape(
++                -1
++            )
++            routing_data = RoutingData(
++                gate_scal,
++                ragged_metadata.slice_sizes,
++                n_routed_experts + 1,
++                n_total_selected,
++                ragged_metadata,
++            )
++            gather_indx = GatherIndx(combine_indx, dispatch_indx)
++            scatter_indx = ScatterIndx(dispatch_indx, combine_indx)
++            return routing_data, gather_indx, scatter_indx
++
++        old_combine = gather_indx.src_indx.to(torch.int64)
++        token_ids = old_combine // n_routed_selected
++        slot_ids = old_combine - token_ids * n_routed_selected
++        routed_combine = (token_ids * n_total_selected + slot_ids).to(torch.int32)
++
++        token_arange = torch.arange(
++            tokens,
++            device=routing_data.gate_scal.device,
++            dtype=torch.int32,
++        )
++        shared_combine_parts = [
++            token_arange * n_total_selected + n_routed_selected + shared_idx
++            for shared_idx in range(n_shared)
++        ]
++        shared_combine = torch.cat(shared_combine_parts)
++        combine_indx = torch.cat((routed_combine, shared_combine))
++
++        dispatch_indx = torch.empty(
++            (tokens * n_total_selected,),
++            device=combine_indx.device,
++            dtype=torch.int32,
++        )
++        dispatch_indx[combine_indx.to(torch.int64)] = torch.arange(
++            combine_indx.numel(),
++            device=combine_indx.device,
++            dtype=torch.int32,
++        )
++
++        shared_col_sum = torch.full(
++            (n_shared,),
++            tokens,
++            device=routing_data.expt_hist.device,
++            dtype=torch.int32,
++        )
++        col_sum = torch.cat((routing_data.expt_hist, shared_col_sum))
++        ragged_metadata = make_ragged_tensor_metadata(
++            col_sum, dispatch_indx.shape[0]
++        )
++        shared_gate_scal = shared_weights_2d.transpose(0, 1).contiguous().flatten()
++        gate_scal = torch.cat((routing_data.gate_scal, shared_gate_scal))
++        routing_data = RoutingData(
++            gate_scal,
++            ragged_metadata.slice_sizes,
++            n_routed_experts + n_shared,
++            n_total_selected,
+             ragged_metadata,
+         )
+         gather_indx = GatherIndx(combine_indx, dispatch_indx)
+--- a/python/sglang/srt/layers/quantization/unquant.py
++++ b/python/sglang/srt/layers/quantization/unquant.py
+@@ -253,6 +253,22 @@
+         if _is_cpu and _is_cpu_amx_available:
+             _amx_process_weight_after_loading(layer, ["w13_weight", "w2_weight"])
+ 
++        if (
++            self.use_triton_kernels
++            and layer.moe_runner_config.is_gated
++            and not self.with_bias
++            and get_bool_env_var("SGLANG_TRITON_KERNELS_FUSED_SWIGLU")
++        ):
++            w13 = layer.w13_weight.data
++            gate_up_dim = w13.shape[-1]
++            assert gate_up_dim % 2 == 0
++            half = gate_up_dim // 2
++            layer.w13_weight.data = (
++                torch.stack((w13[..., :half], w13[..., half:]), dim=-1)
++                .reshape_as(w13)
++                .contiguous()
++            )
++
+         # Reorder rows of W1 for fused gated activation
+         if self.use_flashinfer_trtllm_moe:
+             from flashinfer.fused_moe.core import (
+--- a/python/sglang/srt/managers/detokenizer_manager.py
++++ b/python/sglang/srt/managers/detokenizer_manager.py
+@@ -36,6 +36,9 @@
+ )
+ from sglang.srt.managers.multi_tokenizer_mixin import MultiHttpWorkerDetokenizerMixin
+ from sglang.srt.observability.cpu_monitor import start_cpu_monitor_thread
++from sglang.srt.observability.qwen36_scheduler_profile_timestamps import (
++    record_first_token_output_event,
++)
+ from sglang.srt.server_args import PortArgs, ServerArgs
+ from sglang.srt.utils import (
+     configure_logger,
+@@ -346,6 +349,9 @@
+         ]
+ 
+     def handle_batch_token_id_out(self, recv_obj: BatchTokenIDOutput):
++        record_first_token_output_event(
++            "detokenizer_first_token_recv", recv_obj, role="detokenizer"
++        )
+         # If handling idle batch, set output_strs to [].
+         output_strs = (
+             self._decode_batch_token_id_output(recv_obj)
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -196,6 +196,11 @@
+     set_schedule_time_batch,
+     set_time_batch,
+ )
++from sglang.srt.observability.qwen36_scheduler_profile_timestamps import (
++    record_obj_event,
++    record_reqs_event,
++    record_schedule_batch_event,
++)
+ from sglang.srt.observability.scheduler_metrics_mixin import (
+     RECORD_STEP_TIME,
+     PrefillStats,
+@@ -1570,6 +1575,12 @@
+         def pop_and_process():
+             # Process the results of the last batch
+             tmp_batch, tmp_result = self.result_queue.popleft()
++            record_schedule_batch_event(
++                "scheduler_result_queue_pop",
++                tmp_batch,
++                role="scheduler",
++                extra={"result_queue_len_after_pop": len(self.result_queue)},
++            )
+             self.process_batch_result(tmp_batch, tmp_result)
+ 
+         while True:
+@@ -1587,11 +1598,22 @@
+             # If we do not need to overlap the current batch with the last batch,
+             # we can process the last batch immediately.
+             if disable_overlap_for_batch:
+-                pop_and_process()
++                if self.result_queue:
++                    tmp_batch, tmp_result = self.result_queue[0]
++                    self.try_wait_intermediate_chunked_prefill_forward_done(
++                        tmp_batch, tmp_result
++                    )
++                    pop_and_process()
+ 
+             # Launch the current batch
+             if batch:
+                 batch_result = self.run_batch(batch)
++                record_schedule_batch_event(
++                    "scheduler_result_queue_append",
++                    batch,
++                    role="scheduler",
++                    extra={"result_queue_len_before_append": len(self.result_queue)},
++                )
+                 self.result_queue.append((batch.copy(), batch_result))
+             else:
+                 batch_result = None
+@@ -1851,6 +1873,9 @@
+                     getattr(recv_req, "http_worker_ipc", None)
+                 )
+                 continue
++
++            if is_work_request(recv_req):
++                record_obj_event("scheduler_recv_request", recv_req, role="scheduler")
+ 
+             output = self._request_dispatcher(recv_req)
+             if output is not None:
+@@ -2679,6 +2704,20 @@
+             if dynamic_size is not None:
+                 chunked_prefill_size = dynamic_size
+ 
++        admit_candidates = list(self.waiting_queue)
++        if self.chunked_req is not None:
++            admit_candidates.insert(0, self.chunked_req)
++        record_reqs_event(
++            "scheduler_batch_admit_start",
++            admit_candidates,
++            role="scheduler",
++            extra={
++                "waiting_queue_len": len(self.waiting_queue),
++                "running_batch_size": running_bs,
++                "has_chunked_req": self.chunked_req is not None,
++            },
++        )
++
+         # Prefill policy
+         adder = PrefillAdder(
+             self.page_size,
+@@ -2830,6 +2869,12 @@
+             )
+ 
+         new_batch.prepare_for_extend()
++        record_schedule_batch_event(
++            "scheduler_batch_admit_done",
++            new_batch,
++            role="scheduler",
++            extra={"running_batch_size_before_admit": self.running_bs},
++        )
+ 
+         # Record prefill stats for logging after forward.
+         new_batch.prefill_stats = PrefillStats.from_adder(
+@@ -3012,6 +3057,13 @@
+         if batch.forward_mode.is_prebuilt():
+             return self._run_batch_prebuilt(batch)
+ 
++        record_schedule_batch_event(
++            "model_worker_forward_batch_send",
++            batch,
++            role="scheduler",
++            extra={"forward_iter": self.forward_ct},
++        )
++
+         # Run forward
+         if self.is_generation:
+             if self.spec_algorithm.is_none() or self.enable_overlap:
+@@ -3036,19 +3088,61 @@
+                 with self.forward_stream_ctx:
+                     self.forward_stream.wait_stream(self.schedule_stream)
+                     self.future_map.resolve_future(model_worker_batch)
+-                    batch_result = self.model_worker.forward_batch_generation(
+-                        model_worker_batch
+-                        # here pp is not compatible with overlap
++                    record_schedule_batch_event(
++                        "model_worker_forward_profiler_alignment_start",
++                        batch,
++                        role="scheduler",
++                        extra={"forward_iter": self.forward_ct},
+                     )
+-                    # FIXME(lsyin): maybe move this to forward_batch_generation
+-                    batch_result.copy_done = self.device_module.Event()
++                    with self.chunk_forward_profiler_alignment_context(batch):
++                        batch_result = self.model_worker.forward_batch_generation(
++                            model_worker_batch
++                            # here pp is not compatible with overlap
++                        )
++                    record_schedule_batch_event(
++                        "model_worker_forward_profiler_alignment_done",
++                        batch,
++                        role="scheduler",
++                        extra={"forward_iter": self.forward_ct},
++                    )
+                     if batch_result.delay_sample_func is None:
+                         self.future_map.store_to_map(future_indices, batch_result)
+-                        batch_result.copy_to_cpu(
+-                            return_logprob=batch.return_logprob,
+-                            return_hidden_states=batch.return_hidden_states,
++                        can_skip_intermediate_chunk = (
++                            self.can_skip_intermediate_chunked_prefill_cpu_copy(
++                                batch, batch_result
++                            )
+                         )
++                        if (
++                            self.is_chunked_prefill_forward_done_wait_enabled()
++                            and can_skip_intermediate_chunk
++                        ):
++                            batch_result.forward_done = self.device_module.Event()
++                            batch_result.forward_done.record()
++                            record_schedule_batch_event(
++                                "scheduler_chunked_prefill_forward_done_record",
++                                batch,
++                                role="scheduler",
++                            )
++                        if (
++                            self.is_chunked_prefill_d2h_elision_enabled()
++                            and can_skip_intermediate_chunk
++                        ):
++                            batch_result.copy_done = None
++                            record_schedule_batch_event(
++                                "scheduler_chunked_prefill_d2h_copy_elide",
++                                batch,
++                                role="scheduler",
++                            )
++                        else:
++                            # FIXME(lsyin): maybe move this to forward_batch_generation
++                            batch_result.copy_done = self.device_module.Event()
++                            batch_result.copy_to_cpu(
++                                return_logprob=batch.return_logprob,
++                                return_hidden_states=batch.return_hidden_states,
++                            )
+                     else:
++                        # FIXME(lsyin): maybe move this to forward_batch_generation
++                        batch_result.copy_done = self.device_module.Event()
+                         batch_result.future_indices = future_indices
+ 
+                 # FIXME(lsyin): move this assignment elsewhere
+@@ -3172,6 +3266,9 @@
+         batch: ScheduleBatch,
+         result: Union[GenerationBatchResult, EmbeddingBatchResult],
+     ):
++        record_schedule_batch_event(
++            "scheduler_result_process_start", batch, role="scheduler"
++        )
+         if batch.forward_mode.is_decode():
+             self.process_batch_result_decode(batch, result)
+         elif batch.forward_mode.is_extend():
+@@ -3185,6 +3282,9 @@
+             self.process_batch_result_prebuilt(batch)
+         elif batch.forward_mode.is_idle():
+             self.process_batch_result_idle(batch, result)
++        record_schedule_batch_event(
++            "scheduler_result_process_done", batch, role="scheduler"
++        )
+ 
+         self.log_batch_result_stats(batch, result)
+ 
+@@ -3206,6 +3306,27 @@
+                     http_worker_ipc=self.return_health_check_ipcs.popleft()
+                 )
+             )
++
++    def chunk_forward_profiler_alignment_context(self, batch: ScheduleBatch):
++        if not envs.SGLANG_QWEN36_CHUNK_FORWARD_PROFILER_ALIGNMENT.get():
++            return nullcontext()
++        if batch is None or not batch.forward_mode.is_extend():
++            return nullcontext()
++
++        req = batch.reqs[0] if batch.batch_size() == 1 and batch.reqs else None
++        prefix_indices = getattr(req, "prefix_indices", None) if req else None
++        prefix_len = len(prefix_indices) if prefix_indices is not None else None
++        extend_len = getattr(req, "extend_input_len", None) if req else None
++        is_chunked = getattr(req, "is_chunked", None) if req else None
++        label = (
++            "qwen36_chunk_forward"
++            f":iter={self.forward_ct}"
++            f":batch={batch.batch_size()}"
++            f":extend={extend_len}"
++            f":prefix={prefix_len}"
++            f":is_chunked={is_chunked}"
++        )
++        return torch.profiler.record_function(label)
+ 
+     def _check_pending_flush(self):
+         if self._pending_flush is None:
+--- a/python/sglang/srt/managers/scheduler_output_processor_mixin.py
++++ b/python/sglang/srt/managers/scheduler_output_processor_mixin.py
+@@ -20,6 +20,10 @@
+     ScheduleBatch,
+ )
+ from sglang.srt.mem_cache.common import maybe_cache_unfinished_req, release_kv_cache
++from sglang.srt.observability.qwen36_scheduler_profile_timestamps import (
++    record_reqs_event,
++    record_schedule_batch_event,
++)
+ from sglang.srt.server_args import MIS_DELIMITER_TOKEN_ID, get_global_server_args
+ from sglang.srt.state_capturer.indexer_topk import (
+     get_global_indexer_capturer,
+@@ -178,6 +182,99 @@
+                     elem = elem.copy()
+                 req.customized_info[k].append(elem)
+ 
++    def is_chunked_prefill_cpu_copy_skip_enabled(self: Scheduler) -> bool:
++        return (
++            envs.SGLANG_QWEN36_SKIP_CHUNKED_PREFILL_CPU_COPY.get()
++            or envs.SGLANG_QWEN36_ELIDE_CHUNKED_PREFILL_D2H_COPY.get()
++            or envs.SGLANG_QWEN36_WAIT_CHUNKED_PREFILL_FORWARD_DONE.get()
++        )
++
++    def is_chunked_prefill_d2h_elision_enabled(self: Scheduler) -> bool:
++        return (
++            envs.SGLANG_QWEN36_ELIDE_CHUNKED_PREFILL_D2H_COPY.get()
++            or envs.SGLANG_QWEN36_WAIT_CHUNKED_PREFILL_FORWARD_DONE.get()
++        )
++
++    def is_chunked_prefill_forward_done_wait_enabled(self: Scheduler) -> bool:
++        return envs.SGLANG_QWEN36_WAIT_CHUNKED_PREFILL_FORWARD_DONE.get()
++
++    def can_skip_intermediate_chunked_prefill_cpu_copy(
++        self: Scheduler,
++        batch: ScheduleBatch,
++        result: GenerationBatchResult,
++    ) -> bool:
++        if not self.is_chunked_prefill_cpu_copy_skip_enabled():
++            return False
++        if not self.enable_overlap or not batch.forward_mode.is_extend():
++            return False
++        if batch.batch_size() != 1 or batch.is_dllm():
++            return False
++        req = batch.reqs[0]
++        if batch.decoding_reqs or batch.return_logprob or req.return_logprob:
++            return False
++        if req.return_hidden_states or req.return_routed_experts or req.grammar is not None:
++            return False
++        if batch.spec_algorithm is not None and not batch.spec_algorithm.is_none():
++            return False
++        if result.delay_sample_func is not None:
++            return False
++        if result.routed_experts_output is not None or result.indexer_topk_output is not None:
++            return False
++        if (
++            result.logits_output is not None
++            and result.logits_output.customized_info is not None
++        ):
++            return False
++
++        if req.finished() or req.is_retracted or req.is_chunked <= 0:
++            return False
++
++        return True
++
++    def try_process_intermediate_chunked_prefill_without_cpu_copy(
++        self: Scheduler,
++        batch: ScheduleBatch,
++        result: GenerationBatchResult,
++    ) -> bool:
++        if not self.can_skip_intermediate_chunked_prefill_cpu_copy(batch, result):
++            return False
++
++        req = batch.reqs[0]
++        req.is_chunked -= 1
++        req.time_stats.set_last_chunked_prefill_finish_time()
++        record_schedule_batch_event(
++            "scheduler_chunked_prefill_cpu_copy_skip", batch, role="scheduler"
++        )
++        self.stream_output(batch.reqs, batch.return_logprob, req)
++        return True
++
++    def try_wait_intermediate_chunked_prefill_forward_done(
++        self: Scheduler,
++        batch: ScheduleBatch,
++        result: GenerationBatchResult,
++    ) -> bool:
++        if not self.is_chunked_prefill_forward_done_wait_enabled():
++            return False
++        if not self.can_skip_intermediate_chunked_prefill_cpu_copy(batch, result):
++            return False
++
++        forward_done = getattr(result, "forward_done", None)
++        if forward_done is None:
++            return False
++
++        record_schedule_batch_event(
++            "scheduler_chunked_prefill_forward_done_wait_start",
++            batch,
++            role="scheduler",
++        )
++        forward_done.synchronize()
++        record_schedule_batch_event(
++            "scheduler_chunked_prefill_forward_done_wait_done",
++            batch,
++            role="scheduler",
++        )
++        return True
++
+     def process_batch_result_prefill(
+         self: Scheduler,
+         batch: ScheduleBatch,
+@@ -186,8 +283,18 @@
+         skip_stream_req = None
+ 
+         if self.is_generation:
++            if self.try_process_intermediate_chunked_prefill_without_cpu_copy(
++                batch, result
++            ):
++                return
+             if result.copy_done is not None:
++                record_schedule_batch_event(
++                    "scheduler_copy_done_wait_start", batch, role="scheduler"
++                )
+                 result.copy_done.synchronize()
++                record_schedule_batch_event(
++                    "scheduler_copy_done_wait_done", batch, role="scheduler"
++                )
+             if result.routed_experts_output is not None:
+                 result.routed_experts_output.finalize()
+                 result.routed_experts_output = None
+@@ -208,7 +315,13 @@
+             )
+ 
+             # Move next_token_ids and logprobs to cpu
++            record_schedule_batch_event(
++                "scheduler_next_token_ids_tolist_start", batch, role="scheduler"
++            )
+             next_token_ids = next_token_ids.tolist()
++            record_schedule_batch_event(
++                "scheduler_next_token_ids_tolist_done", batch, role="scheduler"
++            )
+             if batch.return_logprob:
+                 if logits_output.next_token_logprobs is not None:
+                     logits_output.next_token_logprobs = (
+@@ -344,7 +457,13 @@
+ 
+         else:  # embedding or reward model
+             if result.copy_done is not None:
++                record_schedule_batch_event(
++                    "scheduler_copy_done_wait_start", batch, role="scheduler"
++                )
+                 result.copy_done.synchronize()
++                record_schedule_batch_event(
++                    "scheduler_copy_done_wait_done", batch, role="scheduler"
++                )
+ 
+             is_sparse = envs.SGLANG_EMBEDDINGS_SPARSE_HEAD.is_set()
+ 
+@@ -459,7 +578,13 @@
+         result: GenerationBatchResult,
+     ):
+         if result.copy_done is not None:
++            record_schedule_batch_event(
++                "scheduler_copy_done_wait_start", batch, role="scheduler"
++            )
+             result.copy_done.synchronize()
++            record_schedule_batch_event(
++                "scheduler_copy_done_wait_done", batch, role="scheduler"
++            )
+ 
+         self.stream_output_generation(
+             batch.reqs, batch.return_logprob, is_idle_batch=True
+@@ -471,7 +596,13 @@
+         result: GenerationBatchResult,
+     ):
+         if result.copy_done is not None:
++            record_schedule_batch_event(
++                "scheduler_copy_done_wait_start", batch, role="scheduler"
++            )
+             result.copy_done.synchronize()
++            record_schedule_batch_event(
++                "scheduler_copy_done_wait_done", batch, role="scheduler"
++            )
+         if result.routed_experts_output is not None:
+             result.routed_experts_output.finalize()
+             result.routed_experts_output = None
+@@ -491,7 +622,17 @@
+             elif isinstance(next_token_ids, list):
+                 pass  # MLX path: already a list[int], skip torch round-trip
+             else:
++                record_schedule_batch_event(
++                    "scheduler_next_token_ids_tolist_start",
++                    batch,
++                    role="scheduler",
++                )
+                 next_token_ids = next_token_ids.tolist()
++                record_schedule_batch_event(
++                    "scheduler_next_token_ids_tolist_done",
++                    batch,
++                    role="scheduler",
++                )
+ 
+             if batch.return_logprob:
+                 next_token_logprobs = logits_output.next_token_logprobs.tolist()
+@@ -1000,10 +1141,25 @@
+         skip_req: Optional[Req] = None,
+     ):
+         """Stream the output to detokenizer."""
++        record_reqs_event(
++            "scheduler_stream_output_start",
++            reqs,
++            role="scheduler",
++            extra={
++                "return_logprob": bool(return_logprob),
++                "skip_rid": str(skip_req.rid) if skip_req is not None else None,
++            },
++        )
+         if self.is_generation:
+             self.stream_output_generation(reqs, return_logprob, skip_req)
+         else:  # embedding or reward model
+             self.stream_output_embedding(reqs)
++        record_reqs_event(
++            "scheduler_stream_output_done",
++            reqs,
++            role="scheduler",
++            extra={"return_logprob": bool(return_logprob)},
++        )
+ 
+         if envs.SGLANG_TEST_CRASH_AFTER_STREAM_OUTPUTS.get() > 0:
+             self._trigger_crash_for_tests(
+@@ -1262,6 +1418,12 @@
+ 
+         # Send to detokenizer
+         if reqs or is_idle_batch:
++            record_reqs_event(
++                "scheduler_detokenizer_send_start",
++                reqs,
++                role="scheduler",
++                extra={"is_idle_batch": bool(is_idle_batch)},
++            )
+             self.send_to_detokenizer.send_output(
+                 BatchTokenIDOutput(
+                     rids=rids,
+@@ -1307,6 +1469,12 @@
+                     dp_ranks=dp_ranks,
+                 )
+             )
++            record_reqs_event(
++                "scheduler_detokenizer_send_done",
++                reqs,
++                role="scheduler",
++                extra={"is_idle_batch": bool(is_idle_batch)},
++            )
+ 
+     def stream_output_embedding(self: Scheduler, reqs: List[Req]):
+         rids = []
+--- a/python/sglang/srt/managers/tokenizer_manager.py
++++ b/python/sglang/srt/managers/tokenizer_manager.py
+@@ -89,6 +89,10 @@
+     real_time,
+     set_time_batch,
+ )
++from sglang.srt.observability.qwen36_scheduler_profile_timestamps import (
++    record_event,
++    record_obj_event,
++)
+ from sglang.srt.observability.request_metrics_exporter import (
+     RequestMetricsExporterManager,
+ )
+@@ -523,6 +527,7 @@
+         # Normalize the request
+         obj.normalize_batch_and_arguments()
+         self._set_default_priority(obj)
++        record_obj_event("api_request_received", obj, role="tokenizer")
+ 
+         if isinstance(obj, GenerateReqInput) and obj.routed_dp_rank is not None:
+             dp_size = self.server_args.dp_size
+@@ -1067,6 +1072,11 @@
+ 
+         tokenized_obj.time_stats = self.rid_to_state[obj.rid].time_stats
+         self.rid_to_state[obj.rid].time_stats.set_tokenize_finish_time()
++        record_obj_event(
++            "tokenization_or_pretokenized_input_done",
++            tokenized_obj,
++            role="tokenizer",
++        )
+ 
+         return tokenized_obj
+ 
+@@ -1840,6 +1850,15 @@
+             # This is the single write point for first_token_time.
+             if state.time_stats.first_token_time == 0.0:
+                 state.time_stats.set_first_token_time()
++                record_event(
++                    "api_first_token_emit",
++                    role="tokenizer",
++                    rid=rid,
++                    extra={
++                        "finished": bool(state.finished),
++                        "stream": bool(getattr(state.obj, "stream", False)),
++                    },
++                )
+ 
+             if state.finished:
+                 if state.time_stats.trace_ctx.tracing_enable:
+--- a/python/sglang/srt/managers/tp_worker.py
++++ b/python/sglang/srt/managers/tp_worker.py
+@@ -42,6 +42,9 @@
+ from sglang.srt.mem_cache.memory_pool import ReqToTokenPool
+ from sglang.srt.model_executor.forward_batch_info import ForwardBatch, PPProxyTensors
+ from sglang.srt.model_executor.pool_configurator import MemoryPoolConfig
++from sglang.srt.observability.qwen36_scheduler_profile_timestamps import (
++    record_model_worker_batch_event,
++)
+ from sglang.srt.server_args import ServerArgs
+ from sglang.srt.utils import MultiprocessingSerializer, broadcast_pyobj, set_random_seed
+ from sglang.srt.utils.hf_transformers_utils import (
+@@ -210,8 +213,14 @@
+         return result
+ 
+     def forward_batch_embedding(self, model_worker_batch: ModelWorkerBatch):
++        record_model_worker_batch_event(
++            "model_worker_forward_start", model_worker_batch, role="tp_worker"
++        )
+         forward_batch = ForwardBatch.init_new(model_worker_batch, self.model_runner)
+         output = self.model_runner.forward(forward_batch).logits_output
++        record_model_worker_batch_event(
++            "model_worker_forward_done", model_worker_batch, role="tp_worker"
++        )
+         return output  # Returns EmbeddingPoolerOutput
+ 
+ 
+@@ -465,8 +474,16 @@
+             # FIXME(lsyin): unify the interface of forward_batch
+             assert forward_batch is not None
+ 
++        record_model_worker_batch_event(
++            "model_worker_forward_start", model_worker_batch, role="tp_worker"
++        )
++
+         if self.is_dllm():
+-            return self._forward_batch_generation_dllm(forward_batch)
++            batch_result = self._forward_batch_generation_dllm(forward_batch)
++            record_model_worker_batch_event(
++                "model_worker_forward_done", model_worker_batch, role="tp_worker"
++            )
++            return batch_result
+ 
+         if self.pp_group.is_last_rank:
+             out = self.model_runner.forward(
+@@ -485,6 +502,9 @@
+ 
+             if is_verify:
+                 # Skip sampling and return logits for target forward
++                record_model_worker_batch_event(
++                    "model_worker_forward_done", model_worker_batch, role="tp_worker"
++                )
+                 return batch_result
+ 
+             if (
+@@ -500,6 +520,9 @@
+                     return batch_result
+ 
+                 batch_result.delay_sample_func = sample_batch_func
++                record_model_worker_batch_event(
++                    "model_worker_forward_done", model_worker_batch, role="tp_worker"
++                )
+                 return batch_result
+ 
+             if not model_worker_batch.is_prefill_only:
+@@ -524,6 +547,9 @@
+                         logits_output, model_worker_batch
+                     )
+ 
++            record_model_worker_batch_event(
++                "model_worker_forward_done", model_worker_batch, role="tp_worker"
++            )
+             return batch_result
+         else:
+             out = self.model_runner.forward(
+@@ -532,11 +558,15 @@
+                 skip_attn_backend_init=skip_attn_backend_init,
+             )
+             pp_proxy_tensors, can_run_cuda_graph = out.logits_output, out.can_run_graph
+-            return GenerationBatchResult(
++            batch_result = GenerationBatchResult(
+                 pp_hidden_states_proxy_tensors=pp_proxy_tensors,
+                 can_run_cuda_graph=can_run_cuda_graph,
+                 expert_distribution_metrics=out.expert_distribution_metrics,
+             )
++            record_model_worker_batch_event(
++                "model_worker_forward_done", model_worker_batch, role="tp_worker"
++            )
++            return batch_result
+ 
+     def forward_batch_split_prefill(self, batch: ScheduleBatch):
+         if batch.split_index == 0:
+@@ -547,6 +577,9 @@
+         else:
+             model_worker_batch = batch.get_model_worker_batch(batch.seq_lens_cpu_cache)
+ 
++        record_model_worker_batch_event(
++            "model_worker_forward_start", model_worker_batch, role="tp_worker"
++        )
+         out = self.model_runner.forward(
+             batch.split_forward_batch, split_forward_count=batch.split_forward_count
+         )
+@@ -561,4 +594,7 @@
+             expert_distribution_metrics=out.expert_distribution_metrics,
+         )
+         batch_result.next_token_ids = next_token_ids
++        record_model_worker_batch_event(
++            "model_worker_forward_done", model_worker_batch, role="tp_worker"
++        )
+         return batch_result
+--- a/python/sglang/srt/managers/utils.py
++++ b/python/sglang/srt/managers/utils.py
+@@ -37,6 +37,7 @@
+ 
+     # For overlap scheduling
+     copy_done: Optional[torch.cuda.Event] = None
++    forward_done: Optional[torch.cuda.Event] = None
+     delay_sample_func: Optional[callable] = None
+     future_indices: Optional[FutureIndices] = None
+     speculative_num_draft_tokens: Optional[int] = None
+--- a/python/sglang/srt/model_executor/model_runner.py
++++ b/python/sglang/srt/model_executor/model_runner.py
+@@ -737,7 +737,9 @@
+                 self._init_lora_cuda_graph_moe_buffers()
+ 
+         # Enable batch invariant mode
+-        if server_args.enable_deterministic_inference:
++        if server_args.enable_deterministic_inference or get_bool_env_var(
++            "SGLANG_FORCE_BATCH_INVARIANT_MODE"
++        ):
+             from sglang.srt.batch_invariant_ops import enable_batch_invariant_mode
+ 
+             enable_batch_invariant_mode()
+--- a/python/sglang/srt/models/qwen2_moe.py
++++ b/python/sglang/srt/models/qwen2_moe.py
+@@ -62,11 +62,17 @@
+ from sglang.srt.layers.logits_processor import LogitsProcessor
+ from sglang.srt.layers.moe import (
+     get_moe_a2a_backend,
++    get_moe_runner_backend,
+     should_skip_post_experts_all_reduce,
+ )
+ from sglang.srt.layers.moe.ep_moe.layer import get_moe_impl_class
+ from sglang.srt.layers.moe.fused_moe_triton import FusedMoE
+-from sglang.srt.layers.moe.topk import StandardTopKOutput, TopK, TopKOutputChecker
++from sglang.srt.layers.moe.topk import (
++    StandardTopKOutput,
++    TopK,
++    TopKOutputChecker,
++    TopKOutputFormat,
++)
+ from sglang.srt.layers.moe.utils import (
+     RoutingMethodType,
+     filter_moe_weight_param_global_expert,
+@@ -117,6 +123,24 @@
+ _is_cpu_amx_available = cpu_has_amx_support()
+ _is_hip = is_hip()
+ _use_aiter = get_bool_env_var("SGLANG_USE_AITER") and _is_hip
++_force_shared_expert_fusion = (
++    get_bool_env_var("SGLANG_FORCE_SHARED_EXPERT_FUSION") and _is_cuda
++)
++_force_shared_gate_fusion = (
++    get_bool_env_var("SGLANG_FORCE_SHARED_GATE_FUSION") and _is_cuda
++)
++_triton_kernels_correct_shared_fusion = (
++    get_bool_env_var("SGLANG_TRITON_KERNELS_CORRECT_SHARED_FUSION") and _is_cuda
++)
++_triton_kernels_native_shared_fusion = (
++    _triton_kernels_correct_shared_fusion
++    and get_bool_env_var("SGLANG_TRITON_KERNELS_NATIVE_SHARED_FUSION")
++    and _is_cuda
++)
++if _triton_kernels_correct_shared_fusion:
++    logger.warning("Forcing correctness-preserving triton_kernel shared fusion")
++if _triton_kernels_native_shared_fusion:
++    logger.warning("Using native triton_kernel shared-fusion routing append")
+ 
+ 
+ def can_fuse_shared_expert(
+@@ -237,19 +261,37 @@
+             self.num_shared_experts = 1
+ 
+         self.enable_shared_expert_fusion = False  # default to False
+-        if _use_aiter:
+-            # enable shared expert fusion when use aiter
++        if _use_aiter or _force_shared_expert_fusion:
++            # Aiter enables this by default on AMD. On CUDA we keep it behind
++            # an explicit experiment flag because it changes routed expert shape.
+             self.enable_shared_expert_fusion = (
+                 support_shared_expert_fusion
+                 and can_fuse_shared_expert(config, quant_config)
+             )
+         if self.enable_shared_expert_fusion:
+             self.num_fused_shared_experts = self.num_shared_experts
++        self.enable_shared_gate_fusion = (
++            _force_shared_gate_fusion
++            and self.enable_shared_expert_fusion
++            and self.num_fused_shared_experts > 0
++            and quant_config is None
++            and self.tp_size == 1
++        )
++
++        topk_output_format = None
++        if (
++            self.enable_shared_expert_fusion
++            and _triton_kernels_correct_shared_fusion
++            and not _triton_kernels_native_shared_fusion
++            and get_moe_runner_backend().is_triton_kernels()
++        ):
++            topk_output_format = TopKOutputFormat.STANDARD
+ 
+         self.topk = TopK(
+             top_k=config.num_experts_per_tok,
+             renormalize=config.norm_topk_prob,
+             layer_id=layer_id,
++            output_format=topk_output_format,
+         )
+ 
+         self.experts = get_moe_impl_class(quant_config)(
+@@ -276,11 +318,18 @@
+ 
+         self.gate = ReplicatedLinear(
+             config.hidden_size,
+-            config.num_experts,
++            (
++                config.num_experts + self.num_fused_shared_experts
++                if self.enable_shared_gate_fusion
++                else config.num_experts
++            ),
+             bias=False,
+             quant_config=None,
+             prefix=add_prefix("gate", prefix),
+         )
++        if self.enable_shared_gate_fusion:
++            self._bind_fused_shared_gate_weight_loader()
++
+         # When enable_shared_expert_fusion, the shared expert runs inside the MoE kernel
+         # (via _append_shared_to_topk_output); a separate shared_expert MLP would
+         # double-count. If fusion is off (num_fused_shared_experts == 0), keep shared_expert.
+@@ -303,7 +352,9 @@
+             )
+         else:
+             self.shared_expert = None
+-        if _is_cpu and _is_cpu_amx_available:
++        if self.enable_shared_gate_fusion:
++            self.shared_expert_gate = None
++        elif _is_cpu and _is_cpu_amx_available:
+             self.shared_expert_gate = ReplicatedLinear(
+                 config.hidden_size,
+                 1,
+@@ -322,6 +373,29 @@
+             )
+             self.top_k = config.num_experts_per_tok
+         self.is_nextn = is_nextn
++
++    def _bind_fused_shared_gate_weight_loader(self):
++        param = self.gate.weight
++        original_loader = getattr(param, "weight_loader", None)
++        if original_loader is None:
++            return
++        num_experts = self.num_experts
++        num_shared = self.num_fused_shared_experts
++
++        def weight_loader(param, loaded_weight, loaded_shard_id=None):
++            if loaded_shard_id is None:
++                return original_loader(param, loaded_weight)
++            if loaded_shard_id == 0:
++                param.data[:num_experts].copy_(loaded_weight)
++                return
++            if loaded_shard_id == 1:
++                param.data[num_experts : num_experts + num_shared].copy_(
++                    loaded_weight
++                )
++                return
++            raise ValueError(f"Unknown fused shared gate shard id: {loaded_shard_id}")
++
++        param.weight_loader = weight_loader
+ 
+     def get_moe_weights(self):
+         return [
+@@ -343,15 +417,37 @@
+ 
+     def _append_shared_to_topk_output(
+         self,
+-        topk_output: StandardTopKOutput,
++        topk_output,
+         hidden_states: torch.Tensor,
+-    ) -> StandardTopKOutput:
++        shared_weights: Optional[torch.Tensor] = None,
++    ):
+         """Append shared expert ids and weights to topk output before fused MoE."""
+         if not self.enable_shared_expert_fusion:
+             return topk_output
+-        shared_weights = self._get_shared_expert_weights(hidden_states)
++        if shared_weights is None:
++            shared_weights = self._get_shared_expert_weights(hidden_states)
+         if shared_weights is None:
+             return topk_output
++
++        if (
++            _triton_kernels_native_shared_fusion
++            and TopKOutputChecker.format_is_triton_kernels(topk_output)
++        ):
++            from sglang.srt.layers.moe.topk import (
++                TritonKernelTopKOutput,
++                append_shared_to_triton_kernel_routing,
++            )
++
++            routing_data, gather_indx, scatter_indx = (
++                append_shared_to_triton_kernel_routing(
++                    topk_output.routing_data,
++                    topk_output.gather_indx,
++                    topk_output.scatter_indx,
++                    shared_weights,
++                    self.num_fused_shared_experts,
++                )
++            )
++            return TritonKernelTopKOutput(routing_data, gather_indx, scatter_indx)
+ 
+         from sglang.srt.layers.moe.moe_runner.triton_utils.fused_moe_triton_kernels import (
+             fused_append_shared_experts_with_weights,
+@@ -436,11 +532,23 @@
+     def _forward_router_experts(self, hidden_states: torch.Tensor):
+         # router_logits: (num_tokens, n_experts)
+         router_logits, _ = self.gate(hidden_states)
++        shared_weights = None
++        if self.enable_shared_gate_fusion:
++            router_logits, shared_logits = router_logits.split(
++                [self.num_experts, self.num_fused_shared_experts], dim=-1
++            )
++            shared_weights = F.sigmoid(shared_logits)
+         topk_output = self.topk(hidden_states, router_logits)
+-        if self.enable_shared_expert_fusion and TopKOutputChecker.format_is_standard(
+-            topk_output
++        if self.enable_shared_expert_fusion and (
++            TopKOutputChecker.format_is_standard(topk_output)
++            or (
++                _triton_kernels_native_shared_fusion
++                and TopKOutputChecker.format_is_triton_kernels(topk_output)
++            )
+         ):
+-            topk_output = self._append_shared_to_topk_output(topk_output, hidden_states)
++            topk_output = self._append_shared_to_topk_output(
++                topk_output, hidden_states, shared_weights
++            )
+         return self.experts(hidden_states, topk_output)
+ 
+     def forward_normal_dual_stream(
+@@ -474,7 +582,10 @@
+         if (
+             self.alt_stream is not None
+             and hidden_states.shape[0] > 0
+-            and get_is_capture_mode()
++            and (
++                get_is_capture_mode()
++                or envs.SGLANG_BLACKWELL_OVERLAP_SHARED_EXPERTS_OUTSIDE_SBO.get()
++            )
+         ):
+             final_hidden_states, shared_output = self.forward_normal_dual_stream(
+                 hidden_states
+--- a/python/sglang/srt/models/qwen3_5.py
++++ b/python/sglang/srt/models/qwen3_5.py
+@@ -105,9 +105,50 @@
+ _is_gfx95 = is_gfx95_supported()
+ _is_hip = is_hip()
+ _use_aiter = get_bool_env_var("SGLANG_USE_AITER") and _is_hip
++_force_shared_expert_fusion = (
++    get_bool_env_var("SGLANG_FORCE_SHARED_EXPERT_FUSION") and _is_cuda
++)
++_force_shared_gate_fusion = (
++    get_bool_env_var("SGLANG_FORCE_SHARED_GATE_FUSION") and _is_cuda
++)
++_force_gdn_input_proj_dual_stream = (
++    get_bool_env_var("SGLANG_FORCE_GDN_INPUT_PROJ_DUAL_STREAM") and _is_cuda
++)
++_force_gdn_fused_input_proj = (
++    get_bool_env_var("SGLANG_FORCE_GDN_FUSED_INPUT_PROJ") and _is_cuda
++)
++_force_gdn_persistent_proj = (
++    get_bool_env_var("SGLANG_FORCE_GDN_PERSISTENT_PROJ") and _is_cuda
++)
+ _is_amx_available = cpu_has_amx_support()
+ 
+ cached_get_processor = lru_cache(get_processor)
++
++
++def _get_shared_gate_stacked_params_mapping():
++    if not (_force_shared_gate_fusion and _force_shared_expert_fusion):
++        return []
++    return [
++        ("gate.", "shared_expert_gate.", 1),
++        ("gate.", "gate.", 0),
++    ]
++
++
++def _get_gdn_stacked_params_mapping():
++    if _force_gdn_fused_input_proj:
++        return [
++            ("in_proj_qkvzba.", "in_proj_qkv.", (0, 1, 2)),
++            ("in_proj_qkvzba.", "in_proj_z.", 3),
++            ("in_proj_qkvzba.", "in_proj_b.", 4),
++            ("in_proj_qkvzba.", "in_proj_a.", 5),
++        ]
++
++    return [
++        ("in_proj_qkvz.", "in_proj_qkv.", (0, 1, 2)),
++        ("in_proj_qkvz.", "in_proj_z.", 3),
++        ("in_proj_ba.", "in_proj_b.", 0),
++        ("in_proj_ba.", "in_proj_a.", 1),
++    ]
+ 
+ 
+ class Qwen3_5GatedDeltaNet(nn.Module):
+@@ -158,31 +199,53 @@
+         )
+         self.conv1d.weight.data = self.conv1d.weight.data.unsqueeze(1)
+ 
+-        # projection of the input hidden states
+-        self.in_proj_qkvz = self.create_qkvz_proj(
+-            hidden_size=self.hidden_size,
+-            key_dim=self.key_dim,
+-            value_dim=self.value_dim,
+-            quant_config=quant_config,
+-            prefix=add_prefix("in_proj_qkvz", prefix),
+-            tp_rank=self.attn_tp_rank,
+-            tp_size=self.attn_tp_size,
+-        )
+-
+-        self.in_proj_ba = self.create_ba_proj(
+-            hidden_size=self.hidden_size,
+-            num_v_heads=self.num_v_heads,
+-            quant_config=quant_config,
+-            prefix=add_prefix("in_proj_ba", prefix),
+-            tp_rank=self.attn_tp_rank,
+-            tp_size=self.attn_tp_size,
++        self._use_fused_input_proj = (
++            _force_gdn_fused_input_proj and quant_config is None
++        )
++        self._use_persistent_proj = (
++            _force_gdn_persistent_proj and quant_config is None
+         )
+ 
+         # Override weight loaders for packed checkpoint format.
+         # Important: for FP8, this must cover not only `.weight` but also
+         # `weight_scale_inv` / `weight_scale` / `input_scale` if present.
+-        self._bind_packed_weight_loaders(self.in_proj_qkvz)
+-        self._bind_packed_weight_loaders(self.in_proj_ba)
++        if self._use_fused_input_proj:
++            self.in_proj_qkvzba = self.create_qkvzba_proj(
++                hidden_size=self.hidden_size,
++                key_dim=self.key_dim,
++                value_dim=self.value_dim,
++                num_v_heads=self.num_v_heads,
++                quant_config=quant_config,
++                prefix=add_prefix("in_proj_qkvzba", prefix),
++                tp_rank=self.attn_tp_rank,
++                tp_size=self.attn_tp_size,
++            )
++            self.in_proj_qkvz = None
++            self.in_proj_ba = None
++            self._bind_packed_weight_loaders(self.in_proj_qkvzba)
++        else:
++            # projection of the input hidden states
++            self.in_proj_qkvz = self.create_qkvz_proj(
++                hidden_size=self.hidden_size,
++                key_dim=self.key_dim,
++                value_dim=self.value_dim,
++                quant_config=quant_config,
++                prefix=add_prefix("in_proj_qkvz", prefix),
++                tp_rank=self.attn_tp_rank,
++                tp_size=self.attn_tp_size,
++            )
++
++            self.in_proj_ba = self.create_ba_proj(
++                hidden_size=self.hidden_size,
++                num_v_heads=self.num_v_heads,
++                quant_config=quant_config,
++                prefix=add_prefix("in_proj_ba", prefix),
++                tp_rank=self.attn_tp_rank,
++                tp_size=self.attn_tp_size,
++            )
++            self.in_proj_qkvzba = None
++            self._bind_packed_weight_loaders(self.in_proj_qkvz)
++            self._bind_packed_weight_loaders(self.in_proj_ba)
+ 
+         # Conv1d weight loader setup
+         query_key_settings = (self.key_dim, 0, False)
+@@ -397,6 +460,34 @@
+             tp_size=tp_size,
+         )
+ 
++    def create_qkvzba_proj(
++        self,
++        hidden_size: int,
++        key_dim: int,
++        value_dim: int,
++        num_v_heads: int,
++        quant_config: QuantizationConfig | None,
++        prefix: str,
++        tp_rank: Optional[int] = None,
++        tp_size: Optional[int] = None,
++    ) -> MergedColumnParallelLinear:
++        return MergedColumnParallelLinear(
++            input_size=hidden_size,
++            output_sizes=[
++                key_dim,
++                key_dim,
++                value_dim,
++                value_dim,
++                num_v_heads,
++                num_v_heads,
++            ],
++            bias=False,
++            quant_config=quant_config,
++            prefix=prefix,
++            tp_rank=tp_rank,
++            tp_size=tp_size,
++        )
++
+     def fix_query_key_value_ordering(
+         self,
+         mixed_qkvz: torch.Tensor,
+@@ -419,7 +510,35 @@
+ 
+         return query, key, value, z, b, a
+ 
++    @staticmethod
++    def _persistent_linear(layer: nn.Module, x: torch.Tensor) -> torch.Tensor:
++        from sglang.srt.batch_invariant_ops import matmul_persistent
++
++        bias = None if getattr(layer, "skip_bias_add", False) else layer.bias
++        return matmul_persistent(x.contiguous(), layer.weight.t(), bias=bias)
++
+     def _forward_input_proj(self, hidden_states: torch.Tensor):
++        if self._use_fused_input_proj:
++            projected_states_qkvzba, _ = self.in_proj_qkvzba(hidden_states)
++            qkvz_size = sum(self.in_proj_qkvzba.output_partition_sizes[:4])
++            projected_states_qkvz, projected_states_ba = projected_states_qkvzba.split(
++                [
++                    qkvz_size,
++                    projected_states_qkvzba.shape[-1] - qkvz_size,
++                ],
++                dim=-1,
++            )
++            return projected_states_qkvz, projected_states_ba
++
++        if self._use_persistent_proj:
++            projected_states_qkvz = self._persistent_linear(
++                self.in_proj_qkvz, hidden_states
++            )
++            projected_states_ba = self._persistent_linear(
++                self.in_proj_ba, hidden_states
++            )
++            return projected_states_qkvz, projected_states_ba
++
+         if (
+             _is_cpu
+             or _is_npu
+@@ -432,8 +551,11 @@
+         seq_len, _ = hidden_states.shape
+         if (
+             self.alt_stream is not None
+-            and get_is_capture_mode()
+-            and seq_len < DUAL_STREAM_TOKEN_THRESHOLD
++            and (get_is_capture_mode() or _force_gdn_input_proj_dual_stream)
++            and (
++                _force_gdn_input_proj_dual_stream
++                or seq_len < DUAL_STREAM_TOKEN_THRESHOLD
++            )
+         ):
+             current_stream = torch.cuda.current_stream()
+             self.alt_stream.wait_stream(current_stream)
+@@ -519,7 +641,10 @@
+         core_attn_out = core_attn_out.reshape(z_shape_og)
+         core_attn_out = core_attn_out.reshape(*core_attn_out.shape[:-2], -1)
+ 
+-        output, _ = self.out_proj(core_attn_out)
++        if self._use_persistent_proj:
++            output = self._persistent_linear(self.out_proj, core_attn_out)
++        else:
++            output, _ = self.out_proj(core_attn_out)
+         return output
+ 
+ 
+@@ -940,6 +1065,7 @@
+         "gate_up_proj": ["gate_proj", "up_proj"],
+         "in_proj_qkvz": ["in_proj_qkv", "in_proj_z"],
+         "in_proj_ba": ["in_proj_b", "in_proj_a"],
++        "in_proj_qkvzba": ["in_proj_qkv", "in_proj_z", "in_proj_b", "in_proj_a"],
+     }
+ 
+     supported_lora_modules = [
+@@ -972,6 +1098,13 @@
+             key_dim = config.linear_key_head_dim * config.linear_num_key_heads
+             value_dim = config.linear_value_head_dim * config.linear_num_value_heads
+             return config.hidden_size, key_dim * 2 + value_dim * 2
++        elif module_name == "in_proj_qkvzba":
++            key_dim = config.linear_key_head_dim * config.linear_num_key_heads
++            value_dim = config.linear_value_head_dim * config.linear_num_value_heads
++            return (
++                config.hidden_size,
++                key_dim * 2 + value_dim * 2 + config.linear_num_value_heads * 2,
++            )
+         elif module_name == "gate_up_proj":
+             # MoE: shared expert uses shared_expert_intermediate_size
+             # Dense: regular MLP uses intermediate_size
+@@ -1157,11 +1290,10 @@
+             ("gate_up_proj", "gate_proj", 0),
+             ("gate_up_proj", "up_proj", 1),
+             # GDN
+-            ("in_proj_qkvz.", "in_proj_qkv.", (0, 1, 2)),
+-            ("in_proj_qkvz.", "in_proj_z.", 3),
+-            ("in_proj_ba.", "in_proj_b.", 0),
+-            ("in_proj_ba.", "in_proj_a.", 1),
+-        ]
++        ] + (
++            _get_shared_gate_stacked_params_mapping()
++            + _get_gdn_stacked_params_mapping()
++        )
+ 
+         loaded_params: Set[str] = set()
+         params_dict = dict(self.named_parameters(remove_duplicate=False))
+@@ -1245,11 +1377,10 @@
+             ("gate_up_proj", "gate_proj", 0),
+             ("gate_up_proj", "up_proj", 1),
+             # GDN
+-            ("in_proj_qkvz.", "in_proj_qkv.", (0, 1, 2)),
+-            ("in_proj_qkvz.", "in_proj_z.", 3),
+-            ("in_proj_ba.", "in_proj_b.", 0),
+-            ("in_proj_ba.", "in_proj_a.", 1),
+-        ]
++        ] + (
++            _get_shared_gate_stacked_params_mapping()
++            + _get_gdn_stacked_params_mapping()
++        )
+ 
+         # Params for weights, fp8 weight scales, fp8 activation scales
+         # (param_name, weight_name, expert_id, shard_id)
+@@ -1503,11 +1634,10 @@
+             ("gate_up_proj", "gate_proj", 0),
+             ("gate_up_proj", "up_proj", 1),
+             # GDN fused projections
+-            ("in_proj_qkvz.", "in_proj_qkv.", (0, 1, 2)),
+-            ("in_proj_qkvz.", "in_proj_z.", 3),
+-            ("in_proj_ba.", "in_proj_b.", 0),
+-            ("in_proj_ba.", "in_proj_a.", 1),
+-        ]
++        ] + (
++            _get_shared_gate_stacked_params_mapping()
++            + _get_gdn_stacked_params_mapping()
++        )
+ 
+         loaded_params: Set[str] = set()
+         params_dict = dict(self.named_parameters(remove_duplicate=False))
+@@ -1613,7 +1743,7 @@
+ 
+         self.deepstack_visual_indexes = self.visual.deepstack_visual_indexes
+         self.num_fused_shared_experts = 0
+-        if _use_aiter:
++        if _use_aiter or _force_shared_expert_fusion:
+             self.num_fused_shared_experts = self._get_num_fused_shared_experts()
+ 
+         self.enable_shared_expert_fusion = self.num_fused_shared_experts > 0
+@@ -1658,11 +1788,10 @@
+             ("gate_up_proj", "gate_proj", 0),
+             ("gate_up_proj", "up_proj", 1),
+             # GDN fused projections
+-            ("in_proj_qkvz.", "in_proj_qkv.", (0, 1, 2)),
+-            ("in_proj_qkvz.", "in_proj_z.", 3),
+-            ("in_proj_ba.", "in_proj_b.", 0),
+-            ("in_proj_ba.", "in_proj_a.", 1),
+-        ]
++        ] + (
++            _get_shared_gate_stacked_params_mapping()
++            + _get_gdn_stacked_params_mapping()
++        )
+ 
+         num_experts = self.config.num_experts
+ 
+--- a/python/sglang/srt/observability/qwen36_scheduler_profile_timestamps.py
++++ b/python/sglang/srt/observability/qwen36_scheduler_profile_timestamps.py
+@@ -0,0 +1,380 @@
++# Copyright 2023-2024 SGLang Team
++# Licensed under the Apache License, Version 2.0
++# ==============================================================================
++"""Qwen3.6/GB10 scheduler-profile timestamp sidecar instrumentation.
++
++This module is intentionally independent from request metrics. It is enabled
++only by an environment variable and writes compact JSONL records for offline
++R5f attribution of the TTFT work outside the torch profiler window.
++"""
++
++from __future__ import annotations
++
++import json
++import os
++import socket
++import time
++from typing import Any, Iterable, Optional
++
++ENABLE_ENV = "SGLANG_QWEN36_SCHED_PROFILE_TIMESTAMPS"
++PATH_ENV = "SGLANG_QWEN36_SCHED_PROFILE_TIMESTAMPS_PATH"
++DEFAULT_PATH = "/tmp/sglang-qwen36-scheduler-profile-timestamps.jsonl"
++SCHEMA_VERSION = 1
++
++_HOSTNAME = socket.gethostname()
++
++
++def _env_bool(value: Optional[str]) -> bool:
++    if value is None:
++        return False
++    return value.strip().lower() in {"1", "true", "yes", "on"}
++
++
++_ENABLED = _env_bool(os.environ.get(ENABLE_ENV))
++
++
++def enabled() -> bool:
++    return _ENABLED
++
++
++def _event_path() -> str:
++    return os.environ.get(PATH_ENV, DEFAULT_PATH)
++
++
++def _as_list(value: Any) -> Optional[list[Any]]:
++    if value is None:
++        return None
++    if isinstance(value, list):
++        return value
++    if isinstance(value, tuple):
++        return list(value)
++    return [value]
++
++
++def _safe_len(value: Any) -> Optional[int]:
++    try:
++        return len(value)
++    except Exception:
++        return None
++
++
++def _safe_int(value: Any) -> Optional[int]:
++    try:
++        return int(value)
++    except Exception:
++        return None
++
++
++def _safe_input_len(obj: Any) -> Optional[int]:
++    input_ids = getattr(obj, "input_ids", None)
++    if input_ids is None:
++        input_ids = getattr(obj, "origin_input_ids", None)
++    if input_ids is None:
++        return None
++    if isinstance(input_ids, (list, tuple)) and input_ids:
++        first = input_ids[0]
++        if isinstance(first, (list, tuple)):
++            return len(first)
++    return _safe_len(input_ids)
++
++
++def _safe_output_len(obj: Any) -> Optional[int]:
++    return _safe_len(getattr(obj, "output_ids", None))
++
++
++def _forward_mode_name(value: Any) -> Optional[str]:
++    if value is None:
++        return None
++    name = getattr(value, "name", None)
++    return name if isinstance(name, str) else str(value)
++
++
++def _extract_rids(obj: Any) -> list[str]:
++    if obj is None:
++        return []
++    if hasattr(obj, "batch"):
++        rids: list[str] = []
++        for item in getattr(obj, "batch") or []:
++            rids.extend(_extract_rids(item))
++        return rids
++    if hasattr(obj, "reqs"):
++        return [str(req.rid) for req in (getattr(obj, "reqs") or []) if hasattr(req, "rid")]
++    rids = getattr(obj, "rids", None)
++    if rids is not None:
++        return [str(rid) for rid in _as_list(rids) or []]
++    rid = getattr(obj, "rid", None)
++    if rid is None:
++        return []
++    return [str(item) for item in _as_list(rid) or []]
++
++
++def _req_lens(reqs: Iterable[Any]) -> tuple[list[int], list[int]]:
++    input_lens: list[int] = []
++    output_lens: list[int] = []
++    for req in reqs:
++        input_len = _safe_input_len(req)
++        output_len = _safe_output_len(req)
++        if input_len is not None:
++            input_lens.append(input_len)
++        if output_len is not None:
++            output_lens.append(output_len)
++    return input_lens, output_lens
++
++
++def _safe_int_list(value: Any) -> Optional[list[int]]:
++    if value is None:
++        return None
++    if isinstance(value, (list, tuple)):
++        result: list[int] = []
++        for item in value:
++            item_int = _safe_int(item)
++            if item_int is not None:
++                result.append(item_int)
++        return result
++    return None
++
++
++def _add_batch_shape_extra(extra: dict[str, Any], obj: Any) -> None:
++    for name in (
++        "forward_iter",
++        "split_index",
++        "split_forward_count",
++        "is_prefill_only",
++        "is_extend_in_batch",
++        "all_extend_in_batch",
++    ):
++        value = getattr(obj, name, None)
++        if value is not None:
++            extra[name] = value if isinstance(value, bool) else _safe_int(value)
++
++    for attr, key in (
++        ("extend_lens", "extend_lens"),
++        ("prefix_lens", "prefix_lens"),
++        ("extend_seq_lens", "extend_seq_lens"),
++        ("extend_prefix_lens", "extend_prefix_lens"),
++    ):
++        value = _safe_int_list(getattr(obj, attr, None))
++        if value is not None:
++            extra[key] = value
++
++    reqs = list(getattr(obj, "reqs", None) or [])
++    if reqs:
++        is_chunked = []
++        extend_input_lens = []
++        prefix_lens = []
++        for req in reqs:
++            chunk_value = _safe_int(getattr(req, "is_chunked", None))
++            if chunk_value is not None:
++                is_chunked.append(chunk_value)
++            extend_len = _safe_int(getattr(req, "extend_input_len", None))
++            if extend_len is not None:
++                extend_input_lens.append(extend_len)
++            prefix_len = _safe_len(getattr(req, "prefix_indices", None))
++            if prefix_len is not None:
++                prefix_lens.append(prefix_len)
++        if is_chunked:
++            extra["req_is_chunked"] = is_chunked
++        if extend_input_lens:
++            extra["req_extend_input_lens"] = extend_input_lens
++        if prefix_lens:
++            extra["req_prefix_lens"] = prefix_lens
++
++    chunked_req = getattr(obj, "chunked_req", None)
++    if chunked_req is not None:
++        chunked_extra: dict[str, Any] = {}
++        rid = getattr(chunked_req, "rid", None)
++        if rid is not None:
++            chunked_extra["rid"] = str(rid)
++        for attr, key in (
++            ("is_chunked", "is_chunked"),
++            ("extend_input_len", "extend_input_len"),
++        ):
++            value = _safe_int(getattr(chunked_req, attr, None))
++            if value is not None:
++                chunked_extra[key] = value
++        prefix_len = _safe_len(getattr(chunked_req, "prefix_indices", None))
++        if prefix_len is not None:
++            chunked_extra["prefix_len"] = prefix_len
++        if chunked_extra:
++            extra["chunked_req"] = chunked_extra
++
++
++def _write_jsonl(payload: dict[str, Any]) -> None:
++    try:
++        path = _event_path()
++        parent = os.path.dirname(path)
++        if parent:
++            os.makedirs(parent, exist_ok=True)
++        line = json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n"
++        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
++        try:
++            os.write(fd, line.encode("utf-8"))
++        finally:
++            os.close(fd)
++    except Exception:
++        # Diagnostic sidecar only: instrumentation must never perturb serving.
++        return
++
++
++def record_event(
++    event: str,
++    *,
++    role: str,
++    rid: Optional[str] = None,
++    rids: Optional[list[str]] = None,
++    batch_size: Optional[int] = None,
++    forward_mode: Any = None,
++    extra: Optional[dict[str, Any]] = None,
++) -> None:
++    if not _ENABLED:
++        return
++    event_rids = rids if rids is not None else ([str(rid)] if rid is not None else [])
++    payload: dict[str, Any] = {
++        "schema_version": SCHEMA_VERSION,
++        "event": event,
++        "role": role,
++        "pid": os.getpid(),
++        "hostname": _HOSTNAME,
++        "perf_counter_ns": time.perf_counter_ns(),
++        "time_ns": time.time_ns(),
++        "rids": event_rids,
++    }
++    if batch_size is not None:
++        payload["batch_size"] = int(batch_size)
++    mode = _forward_mode_name(forward_mode)
++    if mode is not None:
++        payload["forward_mode"] = mode
++    if extra:
++        payload["extra"] = extra
++    _write_jsonl(payload)
++
++
++def record_obj_event(event: str, obj: Any, *, role: str) -> None:
++    if not _ENABLED:
++        return
++    extra: dict[str, Any] = {}
++    if hasattr(obj, "batch"):
++        batch = list(getattr(obj, "batch") or [])
++        input_lens = [_safe_input_len(item) for item in batch]
++        extra["input_lens"] = [item for item in input_lens if item is not None]
++        batch_size = len(batch)
++    else:
++        input_len = _safe_input_len(obj)
++        if input_len is not None:
++            extra["input_lens"] = [input_len]
++        batch_size = len(_extract_rids(obj)) or None
++    record_event(
++        event,
++        role=role,
++        rids=_extract_rids(obj),
++        batch_size=batch_size,
++        extra=extra or None,
++    )
++
++
++def record_reqs_event(
++    event: str,
++    reqs: Iterable[Any],
++    *,
++    role: str,
++    extra: Optional[dict[str, Any]] = None,
++) -> None:
++    if not _ENABLED:
++        return
++    req_list = list(reqs)
++    input_lens, output_lens = _req_lens(req_list)
++    event_extra = dict(extra or {})
++    if input_lens:
++        event_extra["input_lens"] = input_lens
++    if output_lens:
++        event_extra["output_lens"] = output_lens
++    record_event(
++        event,
++        role=role,
++        rids=[str(req.rid) for req in req_list if hasattr(req, "rid")],
++        batch_size=len(req_list),
++        extra=event_extra or None,
++    )
++
++
++def record_schedule_batch_event(
++    event: str,
++    batch: Any,
++    *,
++    role: str,
++    extra: Optional[dict[str, Any]] = None,
++) -> None:
++    if not _ENABLED or batch is None:
++        return
++    reqs = list(getattr(batch, "reqs", None) or [])
++    event_extra = dict(extra or {})
++    if getattr(batch, "extend_num_tokens", None) is not None:
++        event_extra["extend_num_tokens"] = int(batch.extend_num_tokens)
++    if getattr(batch, "seq_lens_sum", None) is not None:
++        event_extra["seq_lens_sum"] = int(batch.seq_lens_sum)
++    _add_batch_shape_extra(event_extra, batch)
++    record_event(
++        event,
++        role=role,
++        rids=[str(req.rid) for req in reqs if hasattr(req, "rid")],
++        batch_size=len(reqs) if reqs else None,
++        forward_mode=getattr(batch, "forward_mode", None),
++        extra=event_extra or None,
++    )
++
++
++def record_model_worker_batch_event(
++    event: str,
++    model_worker_batch: Any,
++    *,
++    role: str,
++    extra: Optional[dict[str, Any]] = None,
++) -> None:
++    if not _ENABLED or model_worker_batch is None:
++        return
++    reqs = list(getattr(model_worker_batch, "reqs", None) or [])
++    event_extra = dict(extra or {})
++    if getattr(model_worker_batch, "extend_num_tokens", None) is not None:
++        event_extra["extend_num_tokens"] = int(model_worker_batch.extend_num_tokens)
++    if getattr(model_worker_batch, "seq_lens_sum", None) is not None:
++        event_extra["seq_lens_sum"] = int(model_worker_batch.seq_lens_sum)
++    if getattr(model_worker_batch, "extend_seq_lens", None) is not None:
++        event_extra["extend_seq_lens"] = list(model_worker_batch.extend_seq_lens)
++    _add_batch_shape_extra(event_extra, model_worker_batch)
++    batch_size = len(reqs) if reqs else _safe_len(getattr(model_worker_batch, "seq_lens_cpu", None))
++    record_event(
++        event,
++        role=role,
++        rids=[str(req.rid) for req in reqs if hasattr(req, "rid")],
++        batch_size=batch_size,
++        forward_mode=getattr(model_worker_batch, "forward_mode", None),
++        extra=event_extra or None,
++    )
++
++
++def record_first_token_output_event(event: str, output: Any, *, role: str) -> None:
++    if not _ENABLED:
++        return
++    rids = [str(rid) for rid in (getattr(output, "rids", None) or [])]
++    completion_tokens = getattr(output, "completion_tokens", None)
++    selected: list[str] = []
++    if isinstance(completion_tokens, (list, tuple)):
++        for rid, count in zip(rids, completion_tokens):
++            try:
++                count_i = int(count)
++            except Exception:
++                continue
++            if count_i == 1:
++                selected.append(rid)
++    else:
++        selected = rids
++    if selected:
++        record_event(
++            event,
++            role=role,
++            rids=selected,
++            batch_size=len(selected),
++            extra={"completion_tokens": list(completion_tokens or [])}
++            if completion_tokens is not None
++            else None,
++        )

@@ -1,0 +1,9 @@
+.worktrees/
+.data/
+.venv/
+runs/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.part
+*.egg-info/

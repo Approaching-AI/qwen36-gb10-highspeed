@@ -1,0 +1,27 @@
+schema_version: 1
+repository: Approaching-AI/qwen36-gb10-highspeed
+runtime:
+  base_image: docker.io/lmsysorg/sglang@sha256:f9860e7a07845585ccf082ec97bba712086bf10ef9ddaa317085a4a0316a4b8e
+  sglang_commit: 5a15cde858ea09b77116212a39356f2fc51b8584
+  release_version: private-reference-v1
+hardware:
+  os: linux
+  architecture: arm64
+  accelerator_pattern: '(?:NVIDIA GB10|DGX Spark)'
+  driver: 580.126.09
+  kernel: 6.14.0-1015-nvidia
+  cuda: '13.0'
+  firmware: 9A.0B.0F.00.1D
+  minimum_free_bytes: 160000000000
+  minimum_memory_mib: 120000
+  minimum_available_memory_bytes: 80000000000
+  maximum_temperature_c: 80
+  power_supply_requirement: NVIDIA supplied 240W adapter
+models:
+  main:
+    directory: Qwen3.6-35B-A3B
+  draft:
+    directory: Qwen3.6-35B-A3B-DFlash
+profiles:
+  - cache-on
+  - cache-off

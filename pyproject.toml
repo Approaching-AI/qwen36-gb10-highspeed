@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qwen36-gb10-repro"
+version = "0.1.0"
+description = "Reproducible Qwen3.6-35B-A3B inference profiles for NVIDIA GB10"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = ["PyYAML==6.0.3"]
+
+[project.optional-dependencies]
+dev = ["pytest==9.1.1"]
+
+[project.scripts]
+qwen36-repro = "qwen36_repro.cli:main"
+qwen36-private-validate = "qwen36_repro.private_validation:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+testpaths = ["tests"]

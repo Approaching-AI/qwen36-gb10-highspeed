@@ -1,0 +1,2 @@
+# Audited patches preserve upstream whitespace because their SHA256 is locked.
+container/patches/*.patch -whitespace

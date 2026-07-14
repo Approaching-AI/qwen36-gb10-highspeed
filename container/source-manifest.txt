@@ -1,0 +1,315 @@
+{
+  "schema_version": 1,
+  "base_image": "docker.io/lmsysorg/sglang@sha256:f9860e7a07845585ccf082ec97bba712086bf10ef9ddaa317085a4a0316a4b8e",
+  "legacy_base_image_id": "sha256:8cbbbc190976e8e7e01d7ac491671c776ad8be462c5135dc57e5a50689e91e2c",
+  "sglang_commit": "5a15cde858ea09b77116212a39356f2fc51b8584",
+  "distro_version": "1.9.0",
+  "files": [
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/jit_kernel/triton/gdn_fused_proj.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/jit_kernel/triton/gdn_fused_proj.py",
+      "source_sha256": "7eec438b26c1eed6edc93603b1dbc2430fc1f86864857f6c93513762972bc618",
+      "destination_sha256": "7eec438b26c1eed6edc93603b1dbc2430fc1f86864857f6c93513762972bc618",
+      "size": 13571,
+      "base_sha256": "c4ef85167eb11065721e76dd5d63d6f346f309f84822578dd4a3874249acef89"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/environ.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/environ.py",
+      "source_sha256": "643138a9ddad6c6b9691e81c5d3a8c3941867522b0ebc2b9280bc5996e97c4e9",
+      "destination_sha256": "643138a9ddad6c6b9691e81c5d3a8c3941867522b0ebc2b9280bc5996e97c4e9",
+      "size": 31853,
+      "base_sha256": "1d70cb207628816e6cd8feb6781115f234fdd3f51027183f9ef317f50d647110"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/eplb/expert_distribution.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/eplb/expert_distribution.py",
+      "source_sha256": "8949b661806b05aca9c43bb778a9d0e79e01a9ac066079af03c88037dc9cb644",
+      "destination_sha256": "8949b661806b05aca9c43bb778a9d0e79e01a9ac066079af03c88037dc9cb644",
+      "size": 37087,
+      "base_sha256": "6b0cb0496106b77cbdcfc5fe10f453ee7f7ce43aa0b6855340a6b6739fe75b54"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/layers/attention/attention_registry.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/layers/attention/attention_registry.py",
+      "source_sha256": "dc06baccfa709619388facf8d525cf8dc020dcf7acb9ca975e2c50ca632a05a8",
+      "destination_sha256": "dc06baccfa709619388facf8d525cf8dc020dcf7acb9ca975e2c50ca632a05a8",
+      "size": 10777,
+      "base_sha256": "fbf21e7d32ec37b9e204ee625f375ba924637f714821a2a9e4dc6f23d927e91c"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/layers/attention/fla/chunk_delta_h.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/layers/attention/fla/chunk_delta_h.py",
+      "source_sha256": "7cfef5eb4c4509c33d67ecfd658620da9ecf6f3f8d3913dcbd5397234ad279e0",
+      "destination_sha256": "7cfef5eb4c4509c33d67ecfd658620da9ecf6f3f8d3913dcbd5397234ad279e0",
+      "size": 12612,
+      "base_sha256": "9a52f989a5d26721e1c0eeaa52790912fdda6bdc8ce81833605f791519e305fa"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/layers/attention/fla/chunk_o.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/layers/attention/fla/chunk_o.py",
+      "source_sha256": "5244c354a2289adcf72709f8e3fab92df5ab28c6c16ff9bc1de3224db22453f9",
+      "destination_sha256": "5244c354a2289adcf72709f8e3fab92df5ab28c6c16ff9bc1de3224db22453f9",
+      "size": 5177,
+      "base_sha256": "66730181136468620746b964c09e90fb5c78a915c89591b78595c5617edbeef5"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/layers/attention/fla/utils.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/layers/attention/fla/utils.py",
+      "source_sha256": "b99c128a55e5a2c52a81fb25ff2cbb66337fc9bf0d457bac22710e5689390d39",
+      "destination_sha256": "b99c128a55e5a2c52a81fb25ff2cbb66337fc9bf0d457bac22710e5689390d39",
+      "size": 11787,
+      "base_sha256": "72afecb7e66a2f3bed4058901859dbab6aec233ecf7ddc595a9d21e123ead20f"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/layers/attention/fla/wy_fast.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/layers/attention/fla/wy_fast.py",
+      "source_sha256": "60a120d54b4b673400676b2da14f09e90a44bce28dff69ebe79cb704a61e41e3",
+      "destination_sha256": "60a120d54b4b673400676b2da14f09e90a44bce28dff69ebe79cb704a61e41e3",
+      "size": 4595,
+      "base_sha256": "b61c70e6dad582541a7d0454bd79e8db5704075506894aeb314e6992e2f0e888"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/layers/attention/flashinfer_backend.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/layers/attention/flashinfer_backend.py",
+      "source_sha256": "7b80239eeb1267c52a5f881e2b95196eb4ed3bd7ea6ba9397bd13128f0c3b5b8",
+      "destination_sha256": "7b80239eeb1267c52a5f881e2b95196eb4ed3bd7ea6ba9397bd13128f0c3b5b8",
+      "size": 70012,
+      "base_sha256": "5ccdb2dcfd60cb3fd2cb72ea0a3578cf08e1e1c6c387523d37ee702fa40e8b75"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/layers/attention/linear/kernels/gdn_flashinfer.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/layers/attention/linear/kernels/gdn_flashinfer.py",
+      "source_sha256": "d6c665d7def73c29e6f2656c7a313158d6d6ff43df80de838592cede4cafbe5c",
+      "destination_sha256": "d6c665d7def73c29e6f2656c7a313158d6d6ff43df80de838592cede4cafbe5c",
+      "size": 10989,
+      "base_sha256": "0122457560777bbc728cb18dd3def097713c1deb8a67d2ead8c1cb0e3f045167"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/layers/attention/torch_native_backend.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/layers/attention/torch_native_backend.py",
+      "source_sha256": "937e99fe99e4920f1c8c75f3b028896c91bbf271dd45cccc314481c30eeb6105",
+      "destination_sha256": "937e99fe99e4920f1c8c75f3b028896c91bbf271dd45cccc314481c30eeb6105",
+      "size": 13998,
+      "base_sha256": "222b76af5fbeca2b625f2a1b4034cf5537ca4da3b71be0361a375e5f5aebffc3"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/layers/moe/fused_moe_triton/layer.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/layers/moe/fused_moe_triton/layer.py",
+      "source_sha256": "f158c0bd0f71e27d13b9694bc2759f80b1a892e0dd990ad9299e7ae9869acb03",
+      "destination_sha256": "f158c0bd0f71e27d13b9694bc2759f80b1a892e0dd990ad9299e7ae9869acb03",
+      "size": 50660,
+      "base_sha256": "ad9f06352b60c45bfaf7cf9a034356e1d348f174422ab7359fd0eb4672d0ee14"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/layers/moe/fused_moe_triton/triton_kernels_moe.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/layers/moe/fused_moe_triton/triton_kernels_moe.py",
+      "source_sha256": "b5b2b9d587177b985e0f993c7e0b708b8a2a315140cb30e335768c5e3dde53b7",
+      "destination_sha256": "b5b2b9d587177b985e0f993c7e0b708b8a2a315140cb30e335768c5e3dde53b7",
+      "size": 17836,
+      "base_sha256": "a2fed3f848f91d436c04cfcc6e74d5d020020604b1c8d98c19f2825d6a3dc8de"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/layers/moe/moe_runner/triton_kernels.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/layers/moe/moe_runner/triton_kernels.py",
+      "source_sha256": "5a06e6394aa33ff8d1580165f314fcf30af20e37e0a39fcb6d7e30a7861a07f4",
+      "destination_sha256": "5a06e6394aa33ff8d1580165f314fcf30af20e37e0a39fcb6d7e30a7861a07f4",
+      "size": 6915,
+      "base_sha256": "c947279c8a5a123c43856d622f8d4ba1def8aa00553f712db263eb80cae6e48d"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/layers/moe/topk.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/layers/moe/topk.py",
+      "source_sha256": "a21db879c2d57edba6ce4777e81ddf129a80eaea76615521ea932952da6fddfc",
+      "destination_sha256": "a21db879c2d57edba6ce4777e81ddf129a80eaea76615521ea932952da6fddfc",
+      "size": 62950,
+      "base_sha256": "5fc42155d9e22812bc39aa0fecbb11f0f0372f51704d2ad5918e7c29126f4886"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/layers/quantization/unquant.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/layers/quantization/unquant.py",
+      "source_sha256": "b9b5d5d1dea941ed12ce55dff40fab71add8789f1aae90d70c168abaf899564b",
+      "destination_sha256": "b9b5d5d1dea941ed12ce55dff40fab71add8789f1aae90d70c168abaf899564b",
+      "size": 26696,
+      "base_sha256": "6a95490320f374d0a8a44e142cd55396ea13edae0ab9c9a562c713303e0fd11d"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/managers/detokenizer_manager.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/managers/detokenizer_manager.py",
+      "source_sha256": "689a8236c9c31ad8f8038d7c39e84b6829268dfd256715753759dca7246aecf8",
+      "destination_sha256": "689a8236c9c31ad8f8038d7c39e84b6829268dfd256715753759dca7246aecf8",
+      "size": 17382,
+      "base_sha256": "b962488bc5e31f2430b3b73c90c67d83ba96d47197fd8171e8fe35ddf3c4b7b7"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/managers/scheduler.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/managers/scheduler.py",
+      "source_sha256": "39ee2223a2b9459075aa0bdd4d379fef358f988395e51ff2f2f8abacf0630cfd",
+      "destination_sha256": "39ee2223a2b9459075aa0bdd4d379fef358f988395e51ff2f2f8abacf0630cfd",
+      "size": 174911,
+      "base_sha256": "030e93a59127e3733da58ddb7db0cf61495f39552a773e3088f852f89ae79abd"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/managers/scheduler_output_processor_mixin.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/managers/scheduler_output_processor_mixin.py",
+      "source_sha256": "0b6e4ee40d0960d06123d0a69845ef5a54baf416e7482da0de44e94c3ab2d1fc",
+      "destination_sha256": "0b6e4ee40d0960d06123d0a69845ef5a54baf416e7482da0de44e94c3ab2d1fc",
+      "size": 66785,
+      "base_sha256": "e3863c64e331685d569b84460de13a0c77bb344c0d50c8cf8a33b02149ca8d1e"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/managers/tokenizer_manager.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/managers/tokenizer_manager.py",
+      "source_sha256": "7edd647a1b484a42a8a29aa6d847334cc720a594453bf08476092afbe22fdbad",
+      "destination_sha256": "7edd647a1b484a42a8a29aa6d847334cc720a594453bf08476092afbe22fdbad",
+      "size": 119733,
+      "base_sha256": "03b9784e1e461ffea91a3fb98eac79b0034948886af4c1d634ab9cd66dfefe89"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/managers/tp_worker.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/managers/tp_worker.py",
+      "source_sha256": "a7eaae64ec4d01207fe55973fae0710880c2963b1790a6c13011c3a315fd6920",
+      "destination_sha256": "a7eaae64ec4d01207fe55973fae0710880c2963b1790a6c13011c3a315fd6920",
+      "size": 24012,
+      "base_sha256": "a6677b9d4a5a0c6011c01931f36c7c18f5ba3f8ea077645acd3845ae264b87e2"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/managers/utils.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/managers/utils.py",
+      "source_sha256": "12522d7140d27cdf7a2a5dacf36492846677a414cc7b9a90005f5f52d4983b8f",
+      "destination_sha256": "12522d7140d27cdf7a2a5dacf36492846677a414cc7b9a90005f5f52d4983b8f",
+      "size": 10291,
+      "base_sha256": "00ef5ca2d59f0b0110e1b262d40b2cff1912a61a7464499ca7ea879bf945862c"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/model_executor/model_runner.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/model_executor/model_runner.py",
+      "source_sha256": "99a9f001b24c158f47a07485e127f316d61a7229ed875f16ab3127ccf03e60a6",
+      "destination_sha256": "99a9f001b24c158f47a07485e127f316d61a7229ed875f16ab3127ccf03e60a6",
+      "size": 149544,
+      "base_sha256": "1bbf2a33466de8d83652d5b8db3664cd2b69303a6199300f4ffaaff3698153cc"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/models/qwen2_moe.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/models/qwen2_moe.py",
+      "source_sha256": "12782705a953f6e27bd53cbe19ee5b20ca7aa5ff38ebb089c92e8f9421ad472d",
+      "destination_sha256": "12782705a953f6e27bd53cbe19ee5b20ca7aa5ff38ebb089c92e8f9421ad472d",
+      "size": 44913,
+      "base_sha256": "015fc17155a8e4a56d6d2283c932aa0e4bfe6221d5fcc569a9874db358bef3f3"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/models/qwen3_5.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/models/qwen3_5.py",
+      "source_sha256": "c68f545d93339ba2d282976f088ccf760928f47d7b2639a07e6a6405cc1a9018",
+      "destination_sha256": "c68f545d93339ba2d282976f088ccf760928f47d7b2639a07e6a6405cc1a9018",
+      "size": 81680,
+      "base_sha256": "c7efadbe38a4c1169a4bed81c647b8e68421226607de167415cd16fc6e26e28c"
+    },
+    {
+      "kind": "sglang-overlay",
+      "path": "sglang-overlay/python/sglang/srt/observability/qwen36_scheduler_profile_timestamps.py",
+      "installed_path": "/sgl-workspace/sglang/python/sglang/srt/observability/qwen36_scheduler_profile_timestamps.py",
+      "source_sha256": "fafea166f9a65a8b402fd8f2df162a20d15a082e194d22321753eb876bd862b4",
+      "destination_sha256": "fafea166f9a65a8b402fd8f2df162a20d15a082e194d22321753eb876bd862b4",
+      "size": 11969,
+      "base_sha256": null
+    },
+    {
+      "kind": "triton-kernel",
+      "path": "triton_kernels/matmul_ogs.py",
+      "installed_path": "/usr/local/lib/python3.12/dist-packages/triton_kernels/matmul_ogs.py",
+      "source_sha256": "382167ec96c1d47cdacbe3b5d3bfc227ce6fd1be2beca4f2840c92d69d9172b5",
+      "destination_sha256": "382167ec96c1d47cdacbe3b5d3bfc227ce6fd1be2beca4f2840c92d69d9172b5",
+      "size": 45445,
+      "base_sha256": "d7bd30cb5a1092dcf783b23c7abde88914acb29f6489c9b8f25fcb6243ea3e58"
+    },
+    {
+      "kind": "moe-config",
+      "path": "moe-config/E=256,N=512,device_name=NVIDIA_GB10.json",
+      "installed_path": "/opt/qwen36/moe-config/E=256,N=512,device_name=NVIDIA_GB10.json",
+      "source_sha256": "8d04527b42f404ac0a101feb27c5aa0834804c318a48c37b06b22af495db9c61",
+      "destination_sha256": "8d04527b42f404ac0a101feb27c5aa0834804c318a48c37b06b22af495db9c61",
+      "size": 3598,
+      "base_sha256": null
+    },
+    {
+      "kind": "patch",
+      "path": "patches/sglang-overlay.patch",
+      "installed_path": "/opt/qwen36/patches/sglang-overlay.patch",
+      "source_sha256": "b379e44e67fc277e3b209aad9a40f34ee6e1c12253ca6727069ffd346c5a683e",
+      "destination_sha256": "b379e44e67fc277e3b209aad9a40f34ee6e1c12253ca6727069ffd346c5a683e",
+      "size": 108263,
+      "base_sha256": null
+    },
+    {
+      "kind": "patch",
+      "path": "patches/triton-matmul-ogs.patch",
+      "installed_path": "/opt/qwen36/patches/triton-matmul-ogs.patch",
+      "source_sha256": "8a8f1788e734e7af216bebaaa1e327c9efd2ad0e66618ad86e0978ca98e463af",
+      "destination_sha256": "8a8f1788e734e7af216bebaaa1e327c9efd2ad0e66618ad86e0978ca98e463af",
+      "size": 7956,
+      "base_sha256": null
+    },
+    {
+      "kind": "license",
+      "path": "licenses/PROJECT-LICENSE",
+      "installed_path": "/opt/qwen36/licenses/PROJECT-LICENSE",
+      "source_sha256": "6727ef7a9b1844ba225c76436938c66a049ae5ddb4cb2936455f471be657493b",
+      "destination_sha256": "6727ef7a9b1844ba225c76436938c66a049ae5ddb4cb2936455f471be657493b",
+      "size": 10258,
+      "base_sha256": null
+    },
+    {
+      "kind": "license",
+      "path": "licenses/NOTICE",
+      "installed_path": "/opt/qwen36/licenses/NOTICE",
+      "source_sha256": "944017e8a1c9f006d2b676b539f5bdb097f97858f3238fc3a1f1da95fe11a3a5",
+      "destination_sha256": "944017e8a1c9f006d2b676b539f5bdb097f97858f3238fc3a1f1da95fe11a3a5",
+      "size": 2305,
+      "base_sha256": null
+    },
+    {
+      "kind": "license",
+      "path": "licenses/TRITON-LICENSE",
+      "installed_path": "/opt/qwen36/licenses/TRITON-LICENSE",
+      "source_sha256": "92640fb97222fd0a698ff28ce0c3782c172623f8d6c609b557636a80f28fb946",
+      "destination_sha256": "92640fb97222fd0a698ff28ce0c3782c172623f8d6c609b557636a80f28fb946",
+      "size": 1132,
+      "base_sha256": null
+    },
+    {
+      "kind": "python-wheel",
+      "path": "vendor/distro-1.9.0-py3-none-any.whl",
+      "installed_path": null,
+      "source_sha256": "7bffd925d65168f85027d8da9af6bddab658135b840670a223589bc0c8ef02b2",
+      "destination_sha256": "7bffd925d65168f85027d8da9af6bddab658135b840670a223589bc0c8ef02b2",
+      "size": 20277,
+      "base_sha256": null
+    }
+  ]
+}

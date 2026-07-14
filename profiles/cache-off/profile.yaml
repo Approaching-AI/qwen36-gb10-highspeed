@@ -1,0 +1,74 @@
+schema_version: 1
+profile: cache-off
+provenance:
+  legacy_image_id: sha256:98b4e7d7262a3049d42013c609ae116ee1e9c730521f103a6aa439a13d105b41
+  legacy_command_sha256: 692480dafc6527d77cc88a8c31dde8bc7b3b50ee8a1fc933c2bb379faf994f66
+  sglang_commit: 5a15cde858ea09b77116212a39356f2fc51b8584
+environment:
+  SGLANG_ENABLE_SPEC_V2: '1'
+  SGLANG_FORCE_SHARED_EXPERT_FUSION: '1'
+  SGLANG_MOE_CONFIG_DIR: /opt/qwen36/moe-config
+  SGLANG_TORCH_NATIVE_SDPA_BACKEND: flash
+  SGLANG_TORCH_NATIVE_SDPA_LOWER_RIGHT: '1'
+  SGLANG_TRITON_KERNELS_CORRECT_SHARED_FUSION: '1'
+  SGLANG_TRITON_KERNELS_FAST_SHARED_APPEND: '1'
+  SGLANG_TRITON_KERNELS_FUSED_SWIGLU: '1'
+  SGLANG_TRITON_KERNELS_NATIVE_SHARED_FUSION: '1'
+  SGLANG_TRITON_KERNELS_OPT_FLAGS: '{"is_persistent":false,"block_m":64,"block_k":32,"num_stages":3}'
+  SGLANG_TRITON_KERNELS_PREALLOC_SECOND_OUTPUT: '1'
+  TRITON_KERNELS_MATMUL_OGS_W2_FUSED_REDUCE: '1'
+arguments:
+- --model-path
+- /models/main
+- --host
+- 0.0.0.0
+- --port
+- '30000'
+- --served-model-name
+- qwen3.6-35b-a3b-bf16
+- --trust-remote-code
+- --dtype
+- bfloat16
+- --context-length
+- '131072'
+- --reasoning-parser
+- qwen3
+- --mem-fraction-static
+- '0.75'
+- --max-running-requests
+- '4'
+- --chunked-prefill-size
+- '32768'
+- --max-prefill-tokens
+- '32768'
+- --attention-backend
+- flashinfer
+- --disable-radix-cache
+- --enable-cache-report
+- --speculative-algorithm
+- DFLASH
+- --speculative-draft-model-path
+- /models/draft
+- --speculative-num-draft-tokens
+- '12'
+- --speculative-dflash-block-size
+- '12'
+- --speculative-draft-attention-backend
+- flashinfer
+- --speculative-draft-window-size
+- '8192'
+- --moe-runner-backend
+- triton_kernel
+- --prefill-attention-backend
+- flashinfer
+- --decode-attention-backend
+- flashinfer
+- --mamba-scheduler-strategy
+- no_buffer
+- --cuda-graph-bs
+- '1'
+- '2'
+- '4'
+mounts:
+  main_model: /models/main:ro
+  draft_model: /models/draft:ro

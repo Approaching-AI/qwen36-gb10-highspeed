@@ -1,0 +1,329 @@
+from __future__ import annotations
+
+from pathlib import Path
+import re
+
+import yaml
+
+
+ACTION_SHA_RE = re.compile(r"^[^@]+@[0-9a-f]{40}$")
+
+
+def load_workflow(name: str) -> dict[str, object]:
+    path = Path(".github/workflows") / name
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+
+def _labels(job: dict[str, object]) -> list[str]:
+    value = job["runs-on"]
+    return value if isinstance(value, list) else [str(value)]
+
+
+def _steps(workflow: dict[str, object]) -> list[dict[str, object]]:
+    result: list[dict[str, object]] = []
+    for job in workflow["jobs"].values():  # type: ignore[union-attr]
+        result.extend(job.get("steps", []))
+    return result
+
+
+def test_public_ci_is_cpu_only_read_only_and_complete() -> None:
+    workflow = load_workflow("ci.yml")
+    triggers = workflow["on"]
+    assert "pull_request" in triggers
+    assert workflow["permissions"] == {"contents": "read"}
+    for job in workflow["jobs"].values():
+        labels = {label.lower() for label in _labels(job)}
+        assert "self-hosted" not in labels
+        assert "gb10" not in labels
+        assert any(label.startswith("ubuntu-") for label in labels)
+        assert int(job["timeout-minutes"]) > 0
+
+    rendered = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    for command in (
+        "pip install -e '.[dev]'",
+        "pytest -q",
+        "compileall -q src tools benchmark",
+        "tools/scan_public_tree.py --root .",
+        "git diff --check",
+    ):
+        assert command in rendered
+    lowered = rendered.lower()
+    assert "docker login" not in lowered
+    assert "huggingface.co" not in lowered
+    assert "modelscope.cn" not in lowered
+
+
+def test_pull_requests_can_never_select_the_gb10_runner() -> None:
+    for filename in ("ci.yml", "candidate.yml", "release.yml"):
+        workflow = load_workflow(filename)
+        triggers = workflow["on"]
+        if "pull_request" not in triggers and "pull_request_target" not in triggers:
+            continue
+        for job in workflow["jobs"].values():
+            labels = {label.lower() for label in _labels(job)}
+            assert labels.isdisjoint({"self-hosted", "gb10"})
+
+
+def test_candidate_is_manual_protected_and_runs_only_on_gb10() -> None:
+    workflow = load_workflow("candidate.yml")
+    assert set(workflow["on"]) == {"workflow_dispatch"}
+    assert workflow["permissions"] == {
+        "contents": "read",
+        "packages": "write",
+        "id-token": "write",
+        "attestations": "write",
+    }
+    assert workflow["concurrency"] == {
+        "group": "qwen36-gb10-candidate",
+        "cancel-in-progress": "false",
+    }
+    power_input = workflow["on"]["workflow_dispatch"]["inputs"][
+        "power_supply_attested"
+    ]
+    assert power_input["type"] == "boolean"
+    assert power_input["required"] == "true"
+    machine_input = workflow["on"]["workflow_dispatch"]["inputs"][
+        "independent_physical_machine_attested"
+    ]
+    assert machine_input["type"] == "boolean"
+    assert machine_input["required"] == "true"
+    for job in workflow["jobs"].values():
+        assert _labels(job) == ["self-hosted", "linux", "ARM64", "gb10"]
+        assert job["environment"] == "gb10-candidate"
+        assert int(job["timeout-minutes"]) > 0
+
+
+def test_final_release_is_tag_only_and_never_uses_the_gb10_runner() -> None:
+    workflow = load_workflow("release.yml")
+    triggers = workflow["on"]
+    assert set(triggers) == {"push"}
+    assert set(triggers["push"]) == {"tags"}
+    assert triggers["push"]["tags"]
+    assert all(tag.startswith("v") for tag in triggers["push"]["tags"])
+    assert workflow["permissions"] == {
+        "contents": "write",
+        "packages": "read",
+        "attestations": "read",
+    }
+    assert workflow["concurrency"] == {
+        "group": "qwen36-final-release-${{ github.ref_name }}",
+        "cancel-in-progress": "false",
+    }
+    for job in workflow["jobs"].values():
+        labels = {label.lower() for label in _labels(job)}
+        assert labels.isdisjoint({"self-hosted", "gb10"})
+        assert any(label.startswith("ubuntu-") for label in labels)
+        assert job["environment"] == "gb10-release"
+        assert int(job["timeout-minutes"]) > 0
+
+
+def test_candidate_builds_signs_proves_sources_and_benchmarks_in_order() -> None:
+    workflow = load_workflow("candidate.yml")
+    steps = _steps(workflow)
+    names = [step["name"] for step in steps]
+    expected_order = [
+        "Validate public source",
+        "Record strict hardware fingerprint",
+        "Log in to GHCR",
+        "Build and push ARM64 candidate image",
+        "Sign image with keyless OIDC",
+        "Generate SPDX SBOM",
+        "Scan image vulnerabilities",
+        "Attest build provenance",
+        "Preserve provenance bundle",
+        "Verify and pull signed digest",
+        "Capture cache-on host state",
+        "Benchmark cache-on",
+        "Capture cache-off host state",
+        "Benchmark cache-off",
+        "Record first-machine certification",
+        "Materialize immutable candidate",
+        "Package candidate handoff",
+        "Upload candidate handoff",
+    ]
+    positions = [names.index(name) for name in expected_order]
+    assert positions == sorted(positions)
+    assert "Create GitHub Release" not in names
+
+    rendered = Path(".github/workflows/candidate.yml").read_text(
+        encoding="utf-8"
+    )
+    lowered = rendered.lower()
+    assert "cosign sign --yes" in lowered
+    assert "--bundle" in lowered
+    assert "cosign_private_key" not in lowered
+    assert "cosign_password" not in lowered
+    assert "always()" in rendered
+    assert "INVALID_RUN" in rendered
+    assert "candidate.yml@$GITHUB_REF" in rendered
+    assert "candidate-${{ github.run_id }}" in rendered
+
+    assert '--download-source "$source"' in rendered
+    assert "download_source huggingface main" in rendered
+    assert "download_source huggingface draft" in rendered
+    assert "download_source modelscope main" in rendered
+    assert "download_source modelscope draft" in rendered
+    assert not re.search(
+        r"cp .*canonical\.yaml.*(?:huggingface|modelscope)\.yaml",
+        rendered,
+    )
+    assert "cache-on-hit.yaml" in rendered
+    assert (
+        '"supplemental_raw_results": f"{relative}/cache-on-hit-raw.json"'
+        in rendered
+    )
+    assert "verify_server_state.py cache-on" in rendered
+    assert "verify_server_state.py cache-off" in rendered
+    assert "modelscope-load-proof" in rendered
+
+    cache_on_capture = next(
+        step for step in steps if step["name"] == "Capture cache-on host state"
+    )
+    cache_off_capture = next(
+        step for step in steps if step["name"] == "Capture cache-off host state"
+    )
+    assert "cache-on-host-report.json" in str(cache_on_capture["run"])
+    assert "cache-off-host-report.json" in str(cache_off_capture["run"])
+
+
+def test_candidate_binds_supply_chain_and_first_machine_evidence() -> None:
+    steps = _steps(load_workflow("candidate.yml"))
+    scan = next(
+        step for step in steps if step["name"] == "Scan image vulnerabilities"
+    )
+    assert scan["uses"] == (
+        "anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2"
+    )
+    assert scan["with"]["sbom"].endswith("/sbom.spdx.json")
+    assert scan["with"]["fail-build"] == "true"
+    assert scan["with"]["severity-cutoff"] == "high"
+    assert scan["with"]["output-format"] == "json"
+    assert scan["with"]["output-file"].endswith(
+        "/vulnerability-report.json"
+    )
+
+    provenance = next(
+        step for step in steps if step["name"] == "Attest build provenance"
+    )
+    assert provenance["id"] == "provenance"
+    rendered = Path(".github/workflows/candidate.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "steps.provenance.outputs.bundle-path" in rendered
+    assert '"state": "candidate"' in rendered
+    assert '"supply_chain"' in rendered
+    assert '"legal_review": None' in rendered
+    assert '"certification_evidence": [f"{relative}/machine-1.json"]' in rendered
+    assert '"license_files": ["LICENSE", "NOTICE", "docs/licenses.md"]' in rendered
+    assert 'root / f"{profile}-host-report.json"' in rendered
+    assert '"hardware_fingerprint_sha256": machine_fingerprint' in rendered
+    assert '"device_identity_commitment_sha256": device_identity' in rendered
+    assert '"independent_physical_machine_attested": True' in rendered
+    assert '"issues": []' in rendered
+    assert '"$RUN_ROOT/preflight-host-report.json"' in rendered
+    for value in (
+        "nvidia-container-cli",
+        "MemTotal:",
+        "MemAvailable:",
+        "vbios_version",
+        "hw_thermal_slowdown",
+        '"power_supply_attested": True',
+        '"require_nvidia_container_runtime": True',
+        '"device_identity_salt"',
+    ):
+        assert value in rendered
+    assert '"accelerator_pattern": "(?:NVIDIA GB10|DGX Spark)"' in rendered
+    assert "nvpmodel" not in rendered
+    assert "memory.total" not in rendered
+    upload = next(
+        step for step in steps if step["name"] == "Upload candidate handoff"
+    )
+    package = next(
+        step for step in steps if step["name"] == "Package candidate handoff"
+    )
+    assert package["id"] == "package"
+    package_run = str(package["run"])
+    assert 'tar -czf "$handoff"' in package_run
+    assert '"$RUN_ROOT" ".data/candidate/$RELEASE_VERSION"' in package_run
+    assert 'echo "handoff=$handoff" >> "$GITHUB_OUTPUT"' in package_run
+    assert upload["with"]["path"] == "${{ steps.package.outputs.handoff }}"
+    assert ".data/" not in str(upload["with"]["path"])
+
+
+def test_final_release_verifies_committed_lock_without_rebuilding() -> None:
+    workflow = load_workflow("release.yml")
+    steps = _steps(workflow)
+    names = [step["name"] for step in steps]
+    expected_order = [
+        "Validate public source",
+        "Validate committed final release",
+        "Verify committed checksums",
+        "Verify image signature and build provenance",
+        "Create GitHub Release",
+    ]
+    positions = [names.index(name) for name in expected_order]
+    assert positions == sorted(positions)
+
+    rendered = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
+    lowered = rendered.lower()
+    for forbidden in (
+        "docker/build-push-action",
+        "docker build",
+        "benchmark/runner/client.py",
+        "--download-source",
+        "materialize_release.py",
+        "self-hosted",
+    ):
+        assert forbidden not in lowered
+    assert 'test -f "releases/$RELEASE_VERSION/release-lock.yaml"' in rendered
+    assert 'test "$(cat STABLE_RELEASE)" = "$RELEASE_VERSION"' in rendered
+    assert "sha256sum -c" in rendered
+    assert "verify_release_files" in rendered
+    assert (
+        'python tools/verify_final_release.py --lock '
+        '"releases/$RELEASE_VERSION/release-lock.yaml" '
+        '--repository-root .'
+    ) in rendered
+    assert "git merge-base --is-ancestor" in rendered
+    assert "cosign verify" in rendered
+    assert '--bundle "$SIGNATURE_BUNDLE"' in rendered
+    assert "gh attestation verify" in rendered
+    assert "--bundle" in rendered
+    assert "release_state" in rendered
+    assert "final" in rendered
+    validate_step = next(
+        step for step in steps if step["name"] == "Validate committed final release"
+    )
+    assert "steps.release_meta.outputs" not in str(validate_step["run"])
+    release_step = next(
+        step for step in steps if step["name"] == "Create GitHub Release"
+    )
+    assert "releases/${{ env.RELEASE_VERSION }}/evidence/*" in str(
+        release_step["with"]
+    )
+
+
+def test_every_action_is_pinned_to_an_immutable_commit() -> None:
+    for filename in ("ci.yml", "candidate.yml", "release.yml"):
+        for step in _steps(load_workflow(filename)):
+            if "uses" in step:
+                assert ACTION_SHA_RE.fullmatch(str(step["uses"])), step["uses"]
+
+
+def test_release_validation_step_does_not_read_its_own_outputs() -> None:
+    steps = _steps(load_workflow("release.yml"))
+    validate = next(
+        step for step in steps if step["name"] == "Validate committed final release"
+    )
+    assert "steps.release_meta.outputs" not in str(validate["run"])
+
+
+def test_embedded_workflow_python_is_syntax_valid() -> None:
+    marker = "python - <<'PY'\n"
+    for filename in ("candidate.yml", "release.yml"):
+        for step in _steps(load_workflow(filename)):
+            run = str(step.get("run", ""))
+            if marker not in run:
+                continue
+            python_source = run.split(marker, 1)[1].rsplit("\nPY", 1)[0]
+            compile(python_source, f"{filename}:{step['name']}", "exec")

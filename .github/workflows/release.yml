@@ -1,0 +1,187 @@
+name: Publish certified release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
+
+permissions:
+  contents: write
+  packages: read
+  attestations: read
+
+concurrency:
+  group: qwen36-final-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    environment: gb10-release
+    timeout-minutes: 60
+    env:
+      RELEASE_VERSION: ${{ github.ref_name }}
+    steps:
+      - name: Check out immutable tagged source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          clean: true
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Validate public source
+        run: |
+          set -euo pipefail
+          python -m pip install -e '.[dev]'
+          python -m pytest -q
+          python -m compileall -q src tools benchmark
+          python tools/scan_public_tree.py --root .
+          git diff --check
+
+      - name: Validate committed final release
+        id: release_meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/tags/$RELEASE_VERSION" ]]
+          test -f "releases/$RELEASE_VERSION/release-lock.yaml"
+          test -f "releases/$RELEASE_VERSION/checksums.txt"
+          test -f "releases/$RELEASE_VERSION/release-notes.md"
+          test "$(cat STABLE_RELEASE)" = "$RELEASE_VERSION"
+          python tools/verify_final_release.py --lock "releases/$RELEASE_VERSION/release-lock.yaml" --repository-root .
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import re
+
+          import yaml
+
+          from qwen36_repro.lockfile import load_lock, verify_release_files
+
+          release = os.environ["RELEASE_VERSION"]
+          root = Path(".").resolve()
+          lock_path = root / "releases" / release / "release-lock.yaml"
+          raw = yaml.safe_load(lock_path.read_text(encoding="utf-8"))
+          lock = load_lock(lock_path)
+          verify_release_files(lock, root)
+
+          if raw.get("release_state") != "final" or lock.release != release:
+              raise SystemExit("tag must contain a matching final release lock")
+          provenance = raw["provenance"]
+          certification = provenance.get("certification", [])
+          if len(certification) < 2:
+              raise SystemExit("final release requires two-machine certification")
+
+          images = {
+              raw["profiles"][name]["image"]["ref"]
+              for name in ("cache-on", "cache-off")
+          }
+          if len(images) != 1:
+              raise SystemExit("profiles must use one immutable image")
+          image_ref = images.pop()
+          image = raw["profiles"]["cache-on"]["image"]
+          identity = image["cosign_identity"]
+          issuer = image["oidc_issuer"]
+          expected_identity = (
+              r"^https://github\.com/[^/]+/[^/]+/"
+              r"\.github/workflows/candidate\.yml@refs/heads/.+$"
+          )
+          if not re.fullmatch(expected_identity, identity):
+              raise SystemExit("image identity must name the candidate workflow")
+          source_ref = identity.rsplit("@", 1)[1]
+          source_commit = provenance["git_commit"]
+          signature_bundle = provenance["signature_bundle"]["path"]
+          provenance_bundle = provenance["supply_chain"][
+              "provenance_bundle"
+          ]["path"]
+          release_prefix = f"releases/{release}/evidence/"
+          if not all(
+              value.startswith(release_prefix)
+              for value in (signature_bundle, provenance_bundle)
+          ):
+              raise SystemExit("release bundles must be committed evidence")
+
+          output = Path(os.environ["GITHUB_OUTPUT"])
+          with output.open("a", encoding="utf-8") as handle:
+              for key, value in (
+                  ("image_ref", image_ref),
+                  ("cosign_identity", identity),
+                  ("oidc_issuer", issuer),
+                  ("source_commit", source_commit),
+                  ("source_ref", source_ref),
+                  ("signature_bundle", signature_bundle),
+                  ("provenance_bundle", provenance_bundle),
+              ):
+                  handle.write(f"{key}={value}\n")
+          PY
+          source_commit="$(python -c 'import os, pathlib, yaml; p = pathlib.Path("releases") / os.environ["RELEASE_VERSION"] / "release-lock.yaml"; print(yaml.safe_load(p.read_text())["provenance"]["git_commit"])')"
+          git merge-base --is-ancestor "$source_commit" "$GITHUB_SHA"
+          while IFS= read -r path; do
+            case "$path" in
+              "releases/$RELEASE_VERSION/"*|reference/*|STABLE_RELEASE|docs/licenses.md)
+                ;;
+              *)
+                echo "final tag changes disallowed path after candidate build: $path" >&2
+                exit 1
+                ;;
+            esac
+          done < <(git diff --name-only "$source_commit" "$GITHUB_SHA")
+
+      - name: Verify committed checksums
+        run: |
+          set -euo pipefail
+          sha256sum -c "releases/$RELEASE_VERSION/checksums.txt"
+
+      - name: Log in to GHCR for verification
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac
+
+      - name: Verify image signature and build provenance
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_REF: ${{ steps.release_meta.outputs.image_ref }}
+          COSIGN_IDENTITY: ${{ steps.release_meta.outputs.cosign_identity }}
+          OIDC_ISSUER: ${{ steps.release_meta.outputs.oidc_issuer }}
+          SOURCE_COMMIT: ${{ steps.release_meta.outputs.source_commit }}
+          SOURCE_REF: ${{ steps.release_meta.outputs.source_ref }}
+          SIGNATURE_BUNDLE: ${{ steps.release_meta.outputs.signature_bundle }}
+          PROVENANCE_BUNDLE: ${{ steps.release_meta.outputs.provenance_bundle }}
+        run: |
+          set -euo pipefail
+          cosign verify \
+            --bundle "$SIGNATURE_BUNDLE" \
+            --certificate-identity "$COSIGN_IDENTITY" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" \
+            "$IMAGE_REF"
+          gh attestation verify "oci://$IMAGE_REF" \
+            --repo "$GITHUB_REPOSITORY" \
+            --bundle "$PROVENANCE_BUNDLE" \
+            --cert-identity "$COSIGN_IDENTITY" \
+            --cert-oidc-issuer "$OIDC_ISSUER" \
+            --source-digest "$SOURCE_COMMIT" \
+            --source-ref "$SOURCE_REF"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
+        with:
+          tag_name: ${{ env.RELEASE_VERSION }}
+          body_path: releases/${{ env.RELEASE_VERSION }}/release-notes.md
+          fail_on_unmatched_files: true
+          files: |
+            releases/${{ env.RELEASE_VERSION }}/release-lock.yaml
+            releases/${{ env.RELEASE_VERSION }}/checksums.txt
+            releases/${{ env.RELEASE_VERSION }}/release-notes.md
+            releases/${{ env.RELEASE_VERSION }}/evidence/*

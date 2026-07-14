@@ -1,0 +1,797 @@
+name: Trusted GB10 candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Intended final release version, beginning with v
+        required: true
+        type: string
+      power_supply_attested:
+        description: Confirm the GB10 uses the NVIDIA supplied 240W adapter
+        required: true
+        default: false
+        type: boolean
+      independent_physical_machine_attested:
+        description: Confirm this identity belongs to a distinct physical GB10
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: qwen36-gb10-candidate
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    runs-on:
+      - self-hosted
+      - linux
+      - ARM64
+      - gb10
+    environment: gb10-candidate
+    timeout-minutes: 1440
+    env:
+      RELEASE_VERSION: ${{ inputs.release }}
+      POWER_SUPPLY_ATTESTED: ${{ inputs.power_supply_attested }}
+      INDEPENDENT_PHYSICAL_MACHINE_ATTESTED: ${{ inputs.independent_physical_machine_attested }}
+      IMAGE_REF: ghcr.io/${{ github.repository_owner }}/qwen36-gb10
+      PINNED_BASE_IMAGE: docker.io/lmsysorg/sglang@sha256:f9860e7a07845585ccf082ec97bba712086bf10ef9ddaa317085a4a0316a4b8e
+      SGLANG_COMMIT: 5a15cde858ea09b77116212a39356f2fc51b8584
+      MAIN_HF_REVISION: 995ad96eacd98c81ed38be0c5b274b04031597b0
+      MAIN_MS_REVISION: a005c49d476ed5a283c9ec0d2a6b524723f4d925
+      DRAFT_HF_REVISION: 42d3b34d588423cdae7ba8f53a8cf7789346a719
+      DRAFT_MS_REVISION: 7606824016476fcf1032f7c47f1e8f8882d71b27
+      MAIN_MODEL_DIR: ${{ vars.QWEN36_MAIN_MODEL_DIR }}
+      DRAFT_MODEL_DIR: ${{ vars.QWEN36_DRAFT_MODEL_DIR }}
+      COSIGN_EXPERIMENTAL: "1"
+    steps:
+      - name: Check out immutable source revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          clean: true
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Validate release inputs
+        id: release_meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_VERSION" =~ ^v[0-9][0-9A-Za-z._-]*$ ]]
+          test "$POWER_SUPPLY_ATTESTED" = "true"
+          test "$INDEPENDENT_PHYSICAL_MACHINE_ATTESTED" = "true"
+          [[ "$GITHUB_REF" == refs/heads/* ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -d "$MAIN_MODEL_DIR"
+          test -d "$DRAFT_MODEL_DIR"
+          run_root=".data/release/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -p "$run_root"
+          {
+            echo "run_root=$run_root"
+            echo "image_with_digest=$IMAGE_REF"
+            echo "cosign_identity=https://github.com/$GITHUB_REPOSITORY/.github/workflows/candidate.yml@$GITHUB_REF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Validate public source
+        run: |
+          set -euo pipefail
+          python -m pip install -e '.[dev]'
+          python -m pytest -q
+          python -m compileall -q src tools benchmark
+          python tools/scan_public_tree.py --root .
+          git diff --check
+
+      - name: Record strict hardware fingerprint
+        env:
+          RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+        run: |
+          set -euo pipefail
+          python tools/capture_candidate_host.py initialize \
+            --hardware "$RUN_ROOT/hardware.yaml" \
+            --output "$RUN_ROOT/preflight-host-report.json" \
+            --data-root "$RUN_ROOT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+
+      - name: Build and push ARM64 candidate image
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: container
+          file: container/Dockerfile
+          platforms: linux/arm64
+          push: true
+          no-cache: true
+          tags: |
+            ${{ env.IMAGE_REF }}:candidate-${{ github.run_id }}
+            ${{ env.IMAGE_REF }}:sha-${{ github.sha }}
+          build-args: |
+            BASE_IMAGE=${{ env.PINNED_BASE_IMAGE }}
+            SOURCE_REPOSITORY=https://github.com/${{ github.repository }}
+            SOURCE_COMMIT=${{ github.sha }}
+            SGLANG_COMMIT=${{ env.SGLANG_COMMIT }}
+            RELEASE_VERSION=${{ env.RELEASE_VERSION }}
+          provenance: false
+          sbom: false
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac
+
+      - name: Sign image with keyless OIDC
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+        run: |
+          set -euo pipefail
+          test "${IMAGE_DIGEST#sha256:}" != "$IMAGE_DIGEST"
+          cosign sign --yes \
+            --bundle "$RUN_ROOT/cosign-bundle.json" \
+            "$IMAGE_REF@$IMAGE_DIGEST"
+
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610
+        with:
+          image: ${{ env.IMAGE_REF }}@${{ steps.build.outputs.digest }}
+          format: spdx-json
+          output-file: ${{ steps.release_meta.outputs.run_root }}/sbom.spdx.json
+          upload-artifact: false
+
+      - name: Scan image vulnerabilities
+        id: vulnerability_scan
+        uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2
+        with:
+          sbom: ${{ steps.release_meta.outputs.run_root }}/sbom.spdx.json
+          fail-build: true
+          severity-cutoff: high
+          output-format: json
+          output-file: ${{ steps.release_meta.outputs.run_root }}/vulnerability-report.json
+
+      - name: Attest build provenance
+        id: provenance
+        uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45
+        with:
+          subject-name: ${{ env.IMAGE_REF }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Preserve provenance bundle
+        env:
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+        run: |
+          set -euo pipefail
+          test -s "$PROVENANCE_BUNDLE"
+          cp -- "$PROVENANCE_BUNDLE" "$RUN_ROOT/provenance.jsonl"
+
+      - name: Verify and pull signed digest
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          COSIGN_IDENTITY: ${{ steps.release_meta.outputs.cosign_identity }}
+        run: |
+          set -euo pipefail
+          cosign verify \
+            --certificate-identity "$COSIGN_IDENTITY" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$IMAGE_REF@$IMAGE_DIGEST"
+          docker pull "$IMAGE_REF@$IMAGE_DIGEST"
+          docker run --rm --entrypoint python3 \
+            "$IMAGE_REF@$IMAGE_DIGEST" \
+            /opt/qwen36/verify_image.py postinstall
+
+      - name: Verify canonical cache and both public sources
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUN_ROOT/manifests"
+          python tools/make_model_manifest.py "$MAIN_MODEL_DIR" \
+            --model main \
+            --directory Qwen3.6-35B-A3B \
+            --output "$RUN_ROOT/manifests/main-canonical.yaml"
+          python tools/make_model_manifest.py "$DRAFT_MODEL_DIR" \
+            --model draft \
+            --directory Qwen3.6-35B-A3B-DFlash \
+            --output "$RUN_ROOT/manifests/draft-canonical.yaml"
+
+          proof_root="$RUN_ROOT/source-proof"
+          download_source() {
+            local source="$1"
+            local model="$2"
+            local repo="$3"
+            local revision="$4"
+            python tools/make_model_manifest.py \
+              --model "$model" \
+              --download-source "$source" \
+              --repo "$repo" \
+              --revision "$revision" \
+              --manifest "$RUN_ROOT/manifests/$model-canonical.yaml" \
+              --destination "$proof_root/$source" \
+              --output "$RUN_ROOT/manifests/$model-$source.yaml"
+          }
+
+          download_source huggingface main Qwen/Qwen3.6-35B-A3B "$MAIN_HF_REVISION"
+          download_source huggingface draft z-lab/Qwen3.6-35B-A3B-DFlash "$DRAFT_HF_REVISION"
+          rm -rf "$proof_root/huggingface"
+
+          download_source modelscope main Qwen/Qwen3.6-35B-A3B "$MAIN_MS_REVISION"
+          download_source modelscope draft z-lab/Qwen3.6-35B-A3B-DFlash "$DRAFT_MS_REVISION"
+
+          export IMAGE_REF="$IMAGE_REF@$IMAGE_DIGEST"
+          export MAIN_MODEL_DIR="$proof_root/modelscope/Qwen3.6-35B-A3B"
+          export DRAFT_MODEL_DIR="$proof_root/modelscope/Qwen3.6-35B-A3B-DFlash"
+          export RUN_DIR="$RUN_ROOT/modelscope-load-proof"
+          project="qwen36-${GITHUB_RUN_ID}-modelscope-load-proof"
+          mkdir -p "$RUN_DIR"
+          cleanup_modelscope_proof() {
+            docker compose -p "$project" -f profiles/cache-on/compose.yaml down --remove-orphans || true
+            rm -rf "$proof_root/modelscope"
+          }
+          trap cleanup_modelscope_proof EXIT
+          docker compose -p "$project" -f profiles/cache-on/compose.yaml up -d
+          for attempt in $(seq 1 180); do
+            if curl -fsS http://127.0.0.1:30000/health >/dev/null; then break; fi
+            test "$attempt" -lt 180
+            sleep 5
+          done
+          python tools/verify_server_state.py cache-on
+          cleanup_modelscope_proof
+          trap - EXIT
+
+      - name: Refresh strict hardware fingerprint
+        env:
+          RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+        run: |
+          set -euo pipefail
+          test "$(docker info --format '{{.Architecture}}')" = aarch64 -o \
+            "$(docker info --format '{{.Architecture}}')" = arm64
+          test -z "$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)"
+          python - <<'PY'
+          from hashlib import sha256
+          import hmac
+          import json
+          import os
+          from pathlib import Path
+          import platform
+          import re
+          import shutil
+          import subprocess
+          import yaml
+
+          row = subprocess.run(
+              [
+                  "nvidia-smi",
+                  (
+                      "--query-gpu=name,driver_version,temperature.gpu,"
+                      "vbios_version,"
+                      "clocks_throttle_reasons.hw_thermal_slowdown,"
+                      "clocks_throttle_reasons.sw_thermal_slowdown"
+                  ),
+                  "--format=csv,noheader,nounits",
+              ],
+              check=True,
+              capture_output=True,
+              text=True,
+          ).stdout.splitlines()[0]
+          (
+              accelerator,
+              driver,
+              temperature,
+              firmware_version,
+              hardware_thermal_reason,
+              software_thermal_reason,
+          ) = (
+              item.strip() for item in row.split(",")
+          )
+          docker_architecture = subprocess.run(
+              ["docker", "info", "--format", "{{.Architecture}}"],
+              check=True,
+              capture_output=True,
+              text=True,
+          ).stdout.strip().lower()
+          container_info = subprocess.run(
+              ["nvidia-container-cli", "info"],
+              check=True,
+              capture_output=True,
+              text=True,
+          ).stdout
+          cuda_match = re.search(
+              r"(?im)^\s*CUDA version\s*:\s*([^\s]+)\s*$",
+              container_info,
+          )
+          if cuda_match is None:
+              raise SystemExit("nvidia-container-cli did not report CUDA version")
+          cuda_version = cuda_match.group(1)
+          nvidia_container_runtime = bool(
+              re.search(r"(?im)^\s*Device Index\s*:", container_info)
+          )
+          free_bytes = shutil.disk_usage(Path(os.environ["RUN_ROOT"])).free
+          minimum_free_bytes = 160000000000
+          minimum_memory_mib = 120000
+          minimum_available_memory_bytes = 80000000000
+          maximum_temperature_c = 80
+          total_memory_bytes = 0
+          available_memory_bytes = 0
+          for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+              if line.startswith("MemTotal:"):
+                  total_memory_bytes = int(line.split()[1]) * 1024
+              elif line.startswith("MemAvailable:"):
+                  available_memory_bytes = int(line.split()[1]) * 1024
+          memory_mib = total_memory_bytes // (1024 * 1024)
+          memory_free_mib = available_memory_bytes // (1024 * 1024)
+          output = Path(os.environ["RUN_ROOT"]) / "hardware.yaml"
+          existing_hardware = yaml.safe_load(
+              output.read_text(encoding="utf-8")
+          )
+          device_identity_salt = str(
+              existing_hardware["device_identity_salt"]
+          )
+          machine_id = Path("/etc/machine-id").read_text(
+              encoding="utf-8"
+          ).strip().lower()
+          device_identity = ""
+          if (
+              re.fullmatch(r"[0-9a-f]{32}", machine_id)
+              and machine_id != "0" * 32
+              and re.fullmatch(r"[0-9a-f]{64}", device_identity_salt)
+          ):
+              device_identity = hmac.new(
+                  bytes.fromhex(machine_id),
+                  b"qwen36-gb10-repro-device-v1\0"
+                  + bytes.fromhex(device_identity_salt),
+                  sha256,
+              ).hexdigest()
+          inactive_reasons = {
+              "0",
+              "0x0000000000000000",
+              "false",
+              "inactive",
+              "no",
+              "not active",
+          }
+          thermal_slowdown_active = any(
+              value.strip().lower() not in inactive_reasons
+              for value in (
+                  hardware_thermal_reason,
+                  software_thermal_reason,
+              )
+          )
+          strict_checks = {
+              "operating system": platform.system().lower() == "linux",
+              "architecture": platform.machine().lower() in {"arm64", "aarch64"},
+              "accelerator": re.fullmatch(
+                  r"(?:NVIDIA GB10|DGX Spark)", accelerator
+              ) is not None,
+              "driver": re.fullmatch(r"580\..+", driver) is not None,
+              "CUDA": cuda_version == "13.0",
+              "firmware": bool(firmware_version),
+              "disk": free_bytes >= minimum_free_bytes,
+              "unified system memory": memory_mib >= minimum_memory_mib,
+              "system memory": (
+                  available_memory_bytes >= minimum_available_memory_bytes
+              ),
+              "temperature": int(temperature) <= maximum_temperature_c,
+              "thermal slowdown": not thermal_slowdown_active,
+              "NVIDIA container runtime": nvidia_container_runtime,
+              "power supply attestation": os.environ[
+                  "POWER_SUPPLY_ATTESTED"
+              ] == "true",
+              "device identity": bool(device_identity),
+          }
+          failed = [name for name, passed in strict_checks.items() if not passed]
+          if failed:
+              raise SystemExit(
+                  "strict candidate host check failed: " + ", ".join(failed)
+              )
+          actual = {
+              "accelerator": accelerator,
+              "architecture": platform.machine().lower(),
+              "cuda_version": cuda_version,
+              "driver": driver,
+              "firmware_version": firmware_version,
+              "kernel": platform.release(),
+              "memory_mib": memory_mib,
+              "os": platform.system().lower(),
+          }
+          fingerprint = sha256(
+              json.dumps(actual, sort_keys=True, separators=(",", ":")).encode()
+          ).hexdigest()
+          locked = {
+              "schema_version": 1,
+              "os": "linux",
+              "architecture": "arm64",
+              "accelerator_pattern": "(?:NVIDIA GB10|DGX Spark)",
+              "driver_pattern": re.escape(driver),
+              "kernel_pattern": re.escape(platform.release()),
+              "minimum_free_bytes": minimum_free_bytes,
+              "cuda_version_pattern": re.escape(cuda_version),
+              "firmware_pattern": re.escape(firmware_version),
+              "minimum_memory_mib": minimum_memory_mib,
+              "minimum_available_memory_bytes": minimum_available_memory_bytes,
+              "maximum_temperature_c": maximum_temperature_c,
+              "require_nvidia_container_runtime": True,
+              "power_supply_requirement": "NVIDIA supplied 240W adapter",
+              "device_identity_salt": device_identity_salt,
+              "fingerprint_sha256": fingerprint,
+          }
+          output.write_text(yaml.safe_dump(locked, sort_keys=False), encoding="utf-8")
+          host_report = {
+              "strict_ok": True,
+              "os": actual["os"],
+              "architecture": actual["architecture"],
+              "kernel": actual["kernel"],
+              "docker_architecture": docker_architecture,
+              "accelerator": actual["accelerator"],
+              "driver": actual["driver"],
+              "total_memory_bytes": total_memory_bytes,
+              "memory_mib": actual["memory_mib"],
+              "memory_free_mib": memory_free_mib,
+              "available_memory_bytes": available_memory_bytes,
+              "temperature_c": int(temperature),
+              "cuda_version": actual["cuda_version"],
+              "firmware_version": actual["firmware_version"],
+              "nvidia_container_runtime": nvidia_container_runtime,
+              "thermal_slowdown_active": thermal_slowdown_active,
+              "power_supply_attested": True,
+              "free_bytes": free_bytes,
+              "hardware_fingerprint_sha256": fingerprint,
+              "device_identity_commitment_sha256": device_identity,
+              "issues": [],
+          }
+          (Path(os.environ["RUN_ROOT"]) / "host-report.json").write_text(
+              json.dumps(host_report, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          PY
+
+      - name: Capture cache-on host state
+        env:
+          RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+        run: |
+          set -euo pipefail
+          python tools/capture_candidate_host.py capture \
+            --hardware "$RUN_ROOT/hardware.yaml" \
+            --output "$RUN_ROOT/cache-on-host-report.json" \
+            --data-root "$RUN_ROOT"
+
+      - name: Benchmark cache-on
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+        run: |
+          set -euo pipefail
+          export IMAGE_REF="$IMAGE_REF@$IMAGE_DIGEST"
+          export RUN_DIR="$RUN_ROOT/cache-on"
+          project="qwen36-${GITHUB_RUN_ID}-cache-on"
+          mkdir -p "$RUN_DIR"
+          cleanup() {
+            docker compose -p "$project" -f profiles/cache-on/compose.yaml down --remove-orphans || true
+          }
+          trap cleanup EXIT
+          docker compose -p "$project" -f profiles/cache-on/compose.yaml up -d
+          for attempt in $(seq 1 180); do
+            if curl -fsS http://127.0.0.1:30000/health >/dev/null; then break; fi
+            test "$attempt" -lt 180
+            sleep 5
+          done
+          python tools/verify_server_state.py cache-on
+          python benchmark/runner/client.py \
+            --workload benchmark/workloads/cache-on.yaml \
+            --output "$RUN_ROOT/cache-on-raw.json"
+          python benchmark/runner/client.py \
+            --workload benchmark/workloads/cache-on-hit.yaml \
+            --output "$RUN_ROOT/cache-on-hit-raw.json"
+          docker compose -p "$project" -f profiles/cache-on/compose.yaml logs --no-color > "$RUN_ROOT/cache-on-server.log"
+          cleanup
+          trap - EXIT
+
+      - name: Capture cache-off host state
+        env:
+          RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+        run: |
+          set -euo pipefail
+          python tools/capture_candidate_host.py capture \
+            --hardware "$RUN_ROOT/hardware.yaml" \
+            --output "$RUN_ROOT/cache-off-host-report.json" \
+            --data-root "$RUN_ROOT"
+
+      - name: Benchmark cache-off
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+        run: |
+          set -euo pipefail
+          export IMAGE_REF="$IMAGE_REF@$IMAGE_DIGEST"
+          export RUN_DIR="$RUN_ROOT/cache-off"
+          project="qwen36-${GITHUB_RUN_ID}-cache-off"
+          mkdir -p "$RUN_DIR"
+          cleanup() {
+            docker compose -p "$project" -f profiles/cache-off/compose.yaml down --remove-orphans || true
+          }
+          trap cleanup EXIT
+          docker compose -p "$project" -f profiles/cache-off/compose.yaml up -d
+          for attempt in $(seq 1 180); do
+            if curl -fsS http://127.0.0.1:30000/health >/dev/null; then break; fi
+            test "$attempt" -lt 180
+            sleep 5
+          done
+          python tools/verify_server_state.py cache-off
+          python benchmark/runner/client.py \
+            --workload benchmark/workloads/cache-off.yaml \
+            --output "$RUN_ROOT/cache-off-raw.json"
+          docker compose -p "$project" -f profiles/cache-off/compose.yaml logs --no-color > "$RUN_ROOT/cache-off-server.log"
+          cleanup
+          trap - EXIT
+
+      - name: Record first-machine certification
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from hashlib import sha256
+          import json
+          import os
+          from pathlib import Path
+
+          import yaml
+
+          root = Path(os.environ["RUN_ROOT"])
+          hardware = yaml.safe_load(
+              (root / "hardware.yaml").read_text(encoding="utf-8")
+          )
+          host_reports = {
+              profile: json.loads(
+                  (root / f"{profile}-host-report.json").read_text(
+                      encoding="utf-8"
+                  )
+              )
+              for profile in ("cache-on", "cache-off")
+          }
+          machine_fingerprint = host_reports["cache-on"][
+              "hardware_fingerprint_sha256"
+          ]
+          device_identity = host_reports["cache-on"][
+              "device_identity_commitment_sha256"
+          ]
+          for profile, host_report in host_reports.items():
+              if (
+                  host_report["hardware_fingerprint_sha256"]
+                  != machine_fingerprint
+                  or host_report["device_identity_commitment_sha256"]
+                  != device_identity
+              ):
+                  raise SystemExit(
+                      f"candidate host identity changed before {profile}"
+                  )
+          if machine_fingerprint != hardware["fingerprint_sha256"]:
+              raise SystemExit(
+                  "candidate machine no longer matches the reference fingerprint"
+              )
+          release = os.environ["RELEASE_VERSION"]
+          image_ref = f'{os.environ["IMAGE_REF"]}@{os.environ["IMAGE_DIGEST"]}'
+          machine_id = (
+              f'candidate-{os.environ["GITHUB_RUN_ID"]}-'
+              f'{os.environ["GITHUB_RUN_ATTEMPT"]}'
+          )
+
+          def digest(path: Path) -> str:
+              return sha256(path.read_bytes()).hexdigest()
+
+          profiles = {}
+          for profile in ("cache-on", "cache-off"):
+              host_report = host_reports[profile]
+              environment_path = root / f"{profile}-environment.json"
+              environment_path.write_text(
+                  json.dumps(
+                      {
+                          "release": release,
+                          "profile": profile,
+                          "host": host_report,
+                      },
+                      sort_keys=True,
+                  )
+                  + "\n",
+                  encoding="utf-8",
+              )
+              profiles[profile] = {
+                  "status": "REPRODUCED",
+                  "raw_results": f"{root.as_posix()}/{profile}-raw.json",
+                  "environment": environment_path.as_posix(),
+                  "profile_sha256": digest(
+                      Path(f"profiles/{profile}/profile.yaml")
+                  ),
+                  "compose_sha256": digest(
+                      Path(f"profiles/{profile}/compose.yaml")
+                  ),
+                  "workload_sha256": digest(
+                      Path(f"benchmark/workloads/{profile}.yaml")
+                  ),
+              }
+
+          (root / "machine-1.json").write_text(
+              json.dumps(
+                  {
+                      "schema_version": 1,
+                      "machine_id": machine_id,
+                      "release": release,
+                      "image_ref": image_ref,
+                      "hardware_fingerprint_sha256": machine_fingerprint,
+                      "device_identity_commitment_sha256": device_identity,
+                      "independent_physical_machine_attested": True,
+                      "profiles": profiles,
+                  },
+                  sort_keys=True,
+              )
+              + "\n",
+              encoding="utf-8",
+          )
+          PY
+
+      - name: Prepare candidate request
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+          COSIGN_IDENTITY: ${{ steps.release_meta.outputs.cosign_identity }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import yaml
+
+          root = Path(os.environ["RUN_ROOT"])
+          relative = root.as_posix()
+          request = {
+              "schema_version": 1,
+              "state": "candidate",
+              "release": os.environ["RELEASE_VERSION"],
+              "git_commit": os.environ["GITHUB_SHA"],
+              "image": {
+                  "ref": f'{os.environ["IMAGE_REF"]}@{os.environ["IMAGE_DIGEST"]}',
+                  "cosign_identity": os.environ["COSIGN_IDENTITY"],
+                  "oidc_issuer": "https://token.actions.githubusercontent.com",
+                  "signature_bundle": f"{relative}/cosign-bundle.json",
+              },
+              "base_image": os.environ["PINNED_BASE_IMAGE"],
+              "sglang_commit": os.environ["SGLANG_COMMIT"],
+              "container_source_manifest": "container/source-manifest.txt",
+              "models": {
+                  "main": {
+                      "directory": "Qwen3.6-35B-A3B",
+                      "manifests": {
+                          source: f"{relative}/manifests/main-{source}.yaml"
+                          for source in ("canonical", "huggingface", "modelscope")
+                      },
+                      "sources": {
+                          "huggingface": {
+                              "repo": "Qwen/Qwen3.6-35B-A3B",
+                              "revision": os.environ["MAIN_HF_REVISION"],
+                          },
+                          "modelscope": {
+                              "repo": "Qwen/Qwen3.6-35B-A3B",
+                              "revision": os.environ["MAIN_MS_REVISION"],
+                          },
+                      },
+                  },
+                  "draft": {
+                      "directory": "Qwen3.6-35B-A3B-DFlash",
+                      "manifests": {
+                          source: f"{relative}/manifests/draft-{source}.yaml"
+                          for source in ("canonical", "huggingface", "modelscope")
+                      },
+                      "sources": {
+                          "huggingface": {
+                              "repo": "z-lab/Qwen3.6-35B-A3B-DFlash",
+                              "revision": os.environ["DRAFT_HF_REVISION"],
+                          },
+                          "modelscope": {
+                              "repo": "z-lab/Qwen3.6-35B-A3B-DFlash",
+                              "revision": os.environ["DRAFT_MS_REVISION"],
+                          },
+                      },
+                  },
+              },
+              "profiles": {
+                  "cache-on": {
+                      "profile": "profiles/cache-on/profile.yaml",
+                      "compose_file": "profiles/cache-on/compose.yaml",
+                      "workload": "benchmark/workloads/cache-on.yaml",
+                      "supplemental_workload": "benchmark/workloads/cache-on-hit.yaml",
+                      "raw_results": f"{relative}/cache-on-raw.json",
+                      "supplemental_raw_results": f"{relative}/cache-on-hit-raw.json",
+                  },
+                  "cache-off": {
+                      "profile": "profiles/cache-off/profile.yaml",
+                      "compose_file": "profiles/cache-off/compose.yaml",
+                      "workload": "benchmark/workloads/cache-off.yaml",
+                      "raw_results": f"{relative}/cache-off-raw.json",
+                  },
+              },
+              "hardware_fingerprint": f"{relative}/hardware.yaml",
+              "license_files": ["LICENSE", "NOTICE", "docs/licenses.md"],
+              "supply_chain": {
+                  "sbom": f"{relative}/sbom.spdx.json",
+                  "provenance_bundle": f"{relative}/provenance.jsonl",
+                  "vulnerability_report": f"{relative}/vulnerability-report.json",
+              },
+              "legal_review": None,
+              "certification_evidence": [f"{relative}/machine-1.json"],
+          }
+          (root / "request.yaml").write_text(
+              yaml.safe_dump(request, sort_keys=False),
+              encoding="utf-8",
+          )
+          PY
+
+      - name: Materialize immutable candidate
+        id: materialize
+        env:
+          RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+        run: |
+          set -euo pipefail
+          output=".data/candidate/$RELEASE_VERSION"
+          python tools/materialize_release.py \
+            --request "$RUN_ROOT/request.yaml" \
+            --repository-root . \
+            --output-dir "$output"
+          echo "INVALID_RUN is rejected before candidate materialization"
+          echo "output=$output" >> "$GITHUB_OUTPUT"
+
+      - name: Package candidate handoff
+        id: package
+        env:
+          RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+        run: |
+          set -euo pipefail
+          handoff="$RUNNER_TEMP/qwen36-${RELEASE_VERSION}-${GITHUB_RUN_ID}-candidate.tar.gz"
+          tar -czf "$handoff" \
+            --exclude='*-server.log' \
+            -- "$RUN_ROOT" ".data/candidate/$RELEASE_VERSION"
+          test -s "$handoff"
+          echo "handoff=$handoff" >> "$GITHUB_OUTPUT"
+
+      - name: Upload candidate handoff
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qwen36-${{ env.RELEASE_VERSION }}-${{ github.run_id }}
+          path: ${{ steps.package.outputs.handoff }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Clean candidate runtime and temporary proof data
+        if: ${{ always() }}
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+        run: |
+          set +e
+          export IMAGE_REF="$IMAGE_REF@$IMAGE_DIGEST"
+          export RUN_DIR="$RUN_ROOT/cache-on"
+          docker compose -p "qwen36-${GITHUB_RUN_ID}-cache-on" -f profiles/cache-on/compose.yaml down --remove-orphans
+          export RUN_DIR="$RUN_ROOT/cache-off"
+          docker compose -p "qwen36-${GITHUB_RUN_ID}-cache-off" -f profiles/cache-off/compose.yaml down --remove-orphans
+          docker image rm "$IMAGE_REF" >/dev/null 2>&1
+          rm -rf "$RUN_ROOT" ".data/candidate/$RELEASE_VERSION"
