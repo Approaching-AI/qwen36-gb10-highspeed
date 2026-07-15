@@ -64,7 +64,7 @@ source_revisions:
 decision: approved-upstream-download-only
 redistribution_allowed: false
 reviewed_at: YYYY-MM-DD
-reviewer: 审查者姓名、团队或可追溯角色
+reviewer: reviewer name, team, or traceable role
 ```
 
 `approved-upstream-download-only` 只表示本项目可以让用户直接从两个上游固定 revision 下载；`redistribution_allowed: false` 仍然禁止把 DFlash 权重放入 Git、容器镜像或 release asset。物化工具会校验结构、revision 和决定，并把审批文件 SHA256 写入 release lock。

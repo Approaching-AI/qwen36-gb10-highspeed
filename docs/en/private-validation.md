@@ -29,7 +29,7 @@ cd qwen36-gb10-highspeed
 test "$(git branch --show-current)" = main
 test -z "$(git status --porcelain)"
 
-export QWEN36_POWER_SUPPLY_ATTESTED=1  # 仅在人工确认 240W 原装适配器后设置
+export QWEN36_POWER_SUPPLY_ATTESTED=1  # Set only after manually confirming the supplied 240W adapter
 ./validate-private.sh \
   --model-root /path/to/models \
   --profiles all

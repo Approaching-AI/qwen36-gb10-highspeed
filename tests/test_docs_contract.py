@@ -176,6 +176,14 @@ def test_bilingual_guide_file_sets_are_exact() -> None:
     }
 
 
+def test_english_code_blocks_use_english_technical_text() -> None:
+    english_files = [Path("README.md"), Path("SECURITY.md")]
+    english_files.extend(sorted(Path("docs/en").glob("*.md")))
+    for path in english_files:
+        for block in fenced_code_blocks(path.read_text(encoding="utf-8")):
+            assert not re.search(r"[\u4e00-\u9fff]", block), path
+
+
 def test_readme_covers_the_complete_public_reproduction_contract() -> None:
     language_phrases = {
         Path("README.md"): (

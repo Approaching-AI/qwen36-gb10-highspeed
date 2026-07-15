@@ -46,7 +46,7 @@ test -f ".data/candidate/$VERSION/release-lock.yaml"
 mkdir -p "releases/$VERSION"
 cp ".data/candidate/$VERSION/release-lock.yaml" \
   "releases/$VERSION/release-lock.yaml"
-export QWEN36_POWER_SUPPLY_ATTESTED=1  # 确认第二台机器使用 NVIDIA 随附的 240W 适配器
+export QWEN36_POWER_SUPPLY_ATTESTED=1  # Confirm the second machine uses the NVIDIA-supplied 240W adapter
 ./reproduce.sh cache-on --release "$VERSION" --source auto --verify
 ./reproduce.sh cache-off --release "$VERSION" --source auto --verify
 ```

@@ -64,7 +64,7 @@ source_revisions:
 decision: approved-upstream-download-only
 redistribution_allowed: false
 reviewed_at: YYYY-MM-DD
-reviewer: 审查者姓名、团队或可追溯角色
+reviewer: reviewer name, team, or traceable role
 ```
 
 `approved-upstream-download-only` means only that this project may direct users to download the two pinned upstream revisions. `redistribution_allowed: false` still forbids placing DFlash weights in Git, a container image, or a release asset. The materializer validates the structure, revisions, and decision and records the approval file's SHA256 in the release lock.
