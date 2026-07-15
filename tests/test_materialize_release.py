@@ -4,6 +4,7 @@ import importlib.util
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -75,11 +76,14 @@ def make_request(tmp_path: Path, *, state: str = "candidate") -> tuple[Path, Pat
         path.write_text(f"fixture: {relative}\n", encoding="utf-8")
     (root / "LICENSE").write_text("Apache License 2.0\n", encoding="utf-8")
     (root / "NOTICE").write_text("Third-party notices\n", encoding="utf-8")
-    (root / "docs").mkdir()
-    (root / "docs/licenses.md").write_text(
-        "# Third-party license inventory\n",
-        encoding="utf-8",
-    )
+    for relative in (
+        "docs/licenses.md",
+        "docs/en/licenses.md",
+        "docs/zh-CN/licenses.md",
+    ):
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"license inventory: {relative}\n", encoding="utf-8")
     (root / "container").mkdir()
     (root / "container/source-manifest.txt").write_text(
         '{"schema_version":1}\n',
@@ -396,7 +400,13 @@ def make_request(tmp_path: Path, *, state: str = "candidate") -> tuple[Path, Pat
         "models": models,
         "profiles": profiles,
         "hardware_fingerprint": "evidence/hardware.yaml",
-        "license_files": ["LICENSE", "NOTICE", "docs/licenses.md"],
+        "license_files": [
+            "LICENSE",
+            "NOTICE",
+            "docs/licenses.md",
+            "docs/en/licenses.md",
+            "docs/zh-CN/licenses.md",
+        ],
         "supply_chain": {
             "sbom": "evidence/sbom.spdx.json",
             "provenance_bundle": "evidence/provenance.jsonl",
@@ -976,16 +986,25 @@ def test_final_materialization_requires_matching_legal_review(
         tool.materialize_release(request, root, root / "releases/v1.0.0")
 
 
-def test_materialization_requires_complete_public_license_inventory(
+@pytest.mark.parametrize(
+    "missing",
+    (
+        "docs/licenses.md",
+        "docs/en/licenses.md",
+        "docs/zh-CN/licenses.md",
+    ),
+)
+def test_materialization_requires_complete_bilingual_license_inventory(
     tmp_path: Path,
+    missing: str,
 ) -> None:
     tool = load_tool("materialize_release")
     root, request = make_request(tmp_path)
     data = yaml.safe_load(request.read_text(encoding="utf-8"))
-    data["license_files"].remove("docs/licenses.md")
+    data["license_files"].remove(missing)
     _write_yaml(request, data)
 
-    with pytest.raises(tool.MaterializationError, match="docs/licenses.md"):
+    with pytest.raises(tool.MaterializationError, match=re.escape(missing)):
         tool.materialize_release(request, root, root / ".data/licenses")
 
 

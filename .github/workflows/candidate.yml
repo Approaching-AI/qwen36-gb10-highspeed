@@ -731,7 +731,7 @@ jobs:
                   },
               },
               "hardware_fingerprint": f"{relative}/hardware.yaml",
-              "license_files": ["LICENSE", "NOTICE", "docs/licenses.md"],
+              "license_files": ["LICENSE", "NOTICE", "docs/licenses.md", "docs/en/licenses.md", "docs/zh-CN/licenses.md"],
               "supply_chain": {
                   "sbom": f"{relative}/sbom.spdx.json",
                   "provenance_bundle": f"{relative}/provenance.jsonl",

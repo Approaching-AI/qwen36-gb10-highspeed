@@ -234,26 +234,30 @@ def test_license_notice_and_legal_caveat_are_explicit() -> None:
     license_text = Path("LICENSE").read_text(encoding="utf-8")
     assert license_text.startswith("Apache License\nVersion 2.0, January 2004")
     notice = Path("NOTICE").read_text(encoding="utf-8")
-    licenses = Path("docs/licenses.md").read_text(encoding="utf-8")
-    for component in (
-        "SGLang",
-        "Triton Kernels",
-        "Qwen3.6-35B-A3B",
-        "Qwen3.6-35B-A3B-DFlash",
-        "distro 1.9.0",
-    ):
-        assert component in notice
-        assert component in licenses
-    assert "LEGAL_REVIEW_REQUIRED" in licenses
-    assert "42d3b34d588423cdae7ba8f53a8cf7789346a719" in licenses
-    for value in (
-        "reference/legal/dflash-review.yaml",
-        "approved-upstream-download-only",
-        "redistribution_allowed: false",
-        "SBOM",
-        "High/Critical",
-    ):
-        assert value in licenses
+    inventories = (
+        Path("docs/en/licenses.md").read_text(encoding="utf-8"),
+        Path("docs/zh-CN/licenses.md").read_text(encoding="utf-8"),
+    )
+    for licenses in inventories:
+        for component in (
+            "SGLang",
+            "Triton Kernels",
+            "Qwen3.6-35B-A3B",
+            "Qwen3.6-35B-A3B-DFlash",
+            "distro 1.9.0",
+        ):
+            assert component in notice
+            assert component in licenses
+        assert "LEGAL_REVIEW_REQUIRED" in licenses
+        assert "42d3b34d588423cdae7ba8f53a8cf7789346a719" in licenses
+        for value in (
+            "reference/legal/dflash-review.yaml",
+            "approved-upstream-download-only",
+            "redistribution_allowed: false",
+            "SBOM",
+            "High/Critical",
+        ):
+            assert value in licenses
 
 
 def test_methodology_and_source_build_boundaries_are_frozen() -> None:
