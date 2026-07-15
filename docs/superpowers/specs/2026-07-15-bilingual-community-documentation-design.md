@@ -21,7 +21,8 @@
 - 安全策略；
 - GitHub 复现 Issue 表单；
 - 私有验证证据说明；
-- 上述文档的导航、内部链接和文档契约测试。
+- 上述文档的导航、内部链接和文档契约测试；
+- 正式发布工具、候选工作流和 NOTICE 中的许可证文档路径契约。
 
 ### 不翻译
 
@@ -74,6 +75,15 @@ docs/
 
 旧的 `docs/*.md` 用户文档在迁移后删除，防止出现第三份无人维护的副本。英文文档之间只链接 `docs/en/`，中文文档之间只链接 `docs/zh-CN/`；每页顶部的语言切换链接指向另一目录中的同名文件。
 
+### 许可证发布契约迁移
+
+当前正式发布工具把 `docs/licenses.md` 写死为供应链文件。直接删除该文件会破坏候选物化和最终发布验证。仓库尚未产生正式 release，因此在本次双语改造中原子地把该契约迁移为同时要求：
+
+- `docs/en/licenses.md`；
+- `docs/zh-CN/licenses.md`。
+
+迁移范围包括 `tools/materialize_release.py`、`tools/verify_final_release.py`、`.github/workflows/candidate.yml`、根目录与容器内的 NOTICE，以及相应测试夹具和断言。release lock 的 `licenses` 字段已经是路径列表，无需修改 schema version。迁移只改变许可证清单路径，不改变容器运行时、推理代码、模型、性能数据或法律审核门禁。
+
 ### Issue 表单
 
 - `.github/ISSUE_TEMPLATE/reproduction.yml`：英文表单；
@@ -90,6 +100,7 @@ docs/
 5. 两版都明确记录当前仓库为 private reference，`STABLE_RELEASE` 仍是 `UNRELEASED`，不能声称已经完成公开社区的同硬件复现。
 6. 安全、许可证和 DFlash 法律审核边界不得因翻译而弱化。
 7. 机器生成的验证结果只保留一份；双语说明链接到同一份证据，不复制或改写数据。
+8. 正式候选和 release 必须同时锁定中英文两份许可证清单，不接受旧的单文件路径。
 
 ## 导航规则
 
@@ -113,7 +124,8 @@ docs/
 5. 两种语言都包含关键状态 `PRIVATE_REFERENCE_VALIDATED`、`UNRELEASED`，以及 Hugging Face / ModelScope 回退说明；
 6. README 中的关键复现命令和 profile 名称没有丢失；
 7. Issue 表单字段标识符集合一致；
-8. 旧的根级 `docs/*.md` 用户文档不再存在。
+8. 旧的根级 `docs/*.md` 用户文档不再存在；
+9. 候选物化、最终发布验证、候选工作流和 NOTICE 均使用两份新许可证路径，且拒绝旧路径或缺少任一语言的请求。
 
 任何文档缺失、链接断裂、关键发布边界丢失或表单字段不一致都会让测试失败。测试只检查结构和关键不可变事实，不用逐句字符串比较两种自然语言，以免把正常翻译差异误判为错误。
 
@@ -131,11 +143,12 @@ docs/
 1. 从当前私有仓库 `main` 创建 `docs/bilingual-delivery` 分支；
 2. 先增加会失败的双语文档契约测试；
 3. 迁移中文文件、编写完整英文对应版本并修复全部链接；
-4. 运行完整本地门禁；
-5. 使用带 `[skip ci]` 的提交推送分支，避免触发需要 GitHub 托管 runner 的私有 Actions；
-6. 创建 PR，人工核对文件对照、关键命令、发布边界和敏感信息扫描结果；
-7. 审核通过后合并到 `main` 并删除临时远端分支；
-8. 不创建 tag、GitHub Release 或公开镜像，`STABLE_RELEASE` 保持 `UNRELEASED`。
+4. 以测试驱动方式把发布工具和候选工作流的许可证路径从单文件迁移为中英文双文件；
+5. 运行完整本地门禁；
+6. 使用带 `[skip ci]` 的提交推送分支，避免触发需要 GitHub 托管 runner 的私有 Actions；
+7. 创建 PR，人工核对文件对照、关键命令、发布边界和敏感信息扫描结果；
+8. 审核通过后合并到 `main` 并删除临时远端分支；
+9. 不创建 tag、GitHub Release 或公开镜像，`STABLE_RELEASE` 保持 `UNRELEASED`。
 
 设计规格本身可以先作为该分支的独立提交；用户批准书面规格后再编写实施计划和修改用户文档。
 
@@ -145,6 +158,7 @@ docs/
 - 七份用户文档、安全策略、验证说明和复现 Issue 表单均具有完整中英文版本；
 - 双语页面之间导航正确，同语言内部链接无断链；
 - 关键命令、配置、模型来源、性能口径、许可证警告与发布状态在两种语言中一致；
+- 候选物化和最终发布验证同时要求 `docs/en/licenses.md` 与 `docs/zh-CN/licenses.md`，不再引用旧路径；
 - 所有自动化门禁通过；
 - PR 已合并到 private 仓库 `main`，远端临时分支已删除；
 - 最终提交没有触发 GitHub 托管 Actions；
