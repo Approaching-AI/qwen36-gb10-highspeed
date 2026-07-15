@@ -8,6 +8,48 @@ import yaml
 
 LOCAL_LINK_RE = re.compile(r"\[[^]]+\]\((?!https?://|#)([^)]+)\)")
 
+OPERATIONAL_GUIDES = (
+    "private-validation.md",
+    "reproduction.md",
+    "troubleshooting.md",
+)
+
+
+def fenced_code_blocks(text: str) -> list[str]:
+    return re.findall(r"```[^\n]*\n(.*?)```", text, flags=re.DOTALL)
+
+
+def assert_guide_pair(filename: str) -> tuple[str, str]:
+    english_path = Path("docs/en") / filename
+    chinese_path = Path("docs/zh-CN") / filename
+    assert english_path.is_file()
+    assert chinese_path.is_file()
+    english = english_path.read_text(encoding="utf-8")
+    chinese = chinese_path.read_text(encoding="utf-8")
+    assert english.splitlines()[0] == (
+        f"[English]({filename}) | [简体中文](../zh-CN/{filename})"
+    )
+    assert chinese.splitlines()[0] == (
+        f"[English](../en/{filename}) | [简体中文]({filename})"
+    )
+    assert fenced_code_blocks(english) == fenced_code_blocks(chinese)
+    return english, chinese
+
+
+def test_operational_guides_have_complete_language_pairs() -> None:
+    required = {
+        "PRIVATE_REFERENCE_VALIDATED",
+        "UNRELEASED",
+        "Hugging Face",
+        "ModelScope",
+    }
+    for filename in OPERATIONAL_GUIDES:
+        english, chinese = assert_guide_pair(filename)
+        if filename == "private-validation.md":
+            for value in required:
+                assert value in english
+                assert value in chinese
+
 
 def test_readme_covers_the_complete_public_reproduction_contract() -> None:
     readme = Path("README.md").read_text(encoding="utf-8")
