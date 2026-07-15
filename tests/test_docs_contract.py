@@ -21,6 +21,16 @@ TECHNICAL_GUIDES = (
     "release-process.md",
 )
 
+README_SWITCH = "[English](README.md) | [简体中文](README.zh-CN.md)"
+SECURITY_SWITCH = "[English](SECURITY.md) | [简体中文](SECURITY.zh-CN.md)"
+VALIDATION_SWITCH = "[English](README.md) | [简体中文](README.zh-CN.md)"
+
+ROOT_PAIRS = (
+    (Path("README.md"), Path("README.zh-CN.md")),
+    (Path("SECURITY.md"), Path("SECURITY.zh-CN.md")),
+    (Path("validation/README.md"), Path("validation/README.zh-CN.md")),
+)
+
 
 def fenced_code_blocks(text: str) -> list[str]:
     return re.findall(r"```[^\n]*\n(.*?)```", text, flags=re.DOTALL)
@@ -41,6 +51,15 @@ def assert_guide_pair(filename: str) -> tuple[str, str]:
     )
     assert fenced_code_blocks(english) == fenced_code_blocks(chinese)
     return english, chinese
+
+
+def issue_fields(path: Path) -> dict[str, dict[str, object]]:
+    issue = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return {
+        str(item["id"]): item
+        for item in issue["body"]
+        if isinstance(item, dict) and item.get("id")
+    }
 
 
 def test_operational_guides_have_complete_language_pairs() -> None:
@@ -87,9 +106,63 @@ def test_technical_guides_have_complete_language_pairs() -> None:
                 assert value in chinese
 
 
+def test_root_documents_have_complete_language_pairs() -> None:
+    expected_switches = (
+        README_SWITCH,
+        SECURITY_SWITCH,
+        VALIDATION_SWITCH,
+    )
+    for (english_path, chinese_path), expected_switch in zip(
+        ROOT_PAIRS,
+        expected_switches,
+        strict=True,
+    ):
+        assert english_path.is_file()
+        assert chinese_path.is_file()
+        english = english_path.read_text(encoding="utf-8")
+        chinese = chinese_path.read_text(encoding="utf-8")
+        assert english.splitlines()[0] == expected_switch
+        assert chinese.splitlines()[0] == expected_switch
+        assert fenced_code_blocks(english) == fenced_code_blocks(chinese)
+
+
+def test_reproduction_issue_forms_have_identical_contracts() -> None:
+    english = issue_fields(Path(".github/ISSUE_TEMPLATE/reproduction.yml"))
+    chinese = issue_fields(
+        Path(".github/ISSUE_TEMPLATE/reproduction-zh-CN.yml")
+    )
+    assert set(english) == set(chinese) == {
+        "release",
+        "profile",
+        "status",
+        "hardware",
+        "attachments",
+        "observations",
+        "safety",
+    }
+    for field_id in english:
+        assert english[field_id]["type"] == chinese[field_id]["type"]
+        assert english[field_id].get("validations") == chinese[field_id].get(
+            "validations"
+        )
+        if english[field_id]["type"] == "dropdown":
+            assert english[field_id]["attributes"]["options"] == (
+                chinese[field_id]["attributes"]["options"]
+            )
+
+
 def test_readme_covers_the_complete_public_reproduction_contract() -> None:
-    readme = Path("README.md").read_text(encoding="utf-8")
-    for value in (
+    language_phrases = {
+        Path("README.md"): (
+            "Model weights are not included in the image",
+            "device identity commitment",
+        ),
+        Path("README.zh-CN.md"): (
+            "模型权重不在镜像中",
+            "设备身份承诺",
+        ),
+    }
+    shared = (
         "git clone https://github.com/Approaching-AI/qwen36-gb10-highspeed.git",
         "cd qwen36-gb10-highspeed",
         "./reproduce.sh cache-on --verify",
@@ -100,7 +173,6 @@ def test_readme_covers_the_complete_public_reproduction_contract() -> None:
         "ARM64",
         "NVIDIA GB10",
         "72,874,798,157",
-        "模型权重不在镜像中",
         "REPRODUCED",
         "PERFORMANCE_PASS_BASELINE_DIVERGENCE",
         "NOT_REPRODUCED",
@@ -110,11 +182,13 @@ def test_readme_covers_the_complete_public_reproduction_contract() -> None:
         "REPRODUCED_ON_SECOND_GB10",
         "QWEN36_POWER_SUPPLY_ATTESTED=1",
         "nvidia-container-cli",
-        "设备身份承诺",
         "STABLE_RELEASE",
-    ):
-        assert value in readme
-    assert "nvpmodel" not in readme
+    )
+    for path, localized in language_phrases.items():
+        readme = path.read_text(encoding="utf-8")
+        for value in (*shared, *localized):
+            assert value in readme
+        assert "nvpmodel" not in readme
 
 
 def test_private_validation_docs_define_the_unreleased_reference_workflow() -> None:

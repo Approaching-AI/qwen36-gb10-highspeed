@@ -1,42 +1,44 @@
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 # Qwen3.6-35B-A3B on NVIDIA GB10
 
-本仓库把两套经过实机优化的 SGLang 推理配置做成可审计、可下载、可重复验收的公开交付：
+This repository turns two machine-optimized SGLang inference configurations into an auditable, downloadable delivery with repeatable acceptance:
 
-- `cache-on`：开启 Radix Cache，面向有前缀复用的服务场景；基线来自 R5ax。
-- `cache-off`：关闭 Radix Cache，面向无缓存的冷请求场景；基线来自 R5ee。
+- `cache-on`: enables Radix Cache for services that reuse prefixes; its baseline comes from R5ax.
+- `cache-off`: disables Radix Cache for uncached cold requests; its baseline comes from R5ee.
 
-两套配置都使用 Qwen3.6-35B-A3B BF16、DFlash speculative decoding、FlashInfer attention 和定制 Triton/SGLang 运行时。正式性能数值不写死在 README，而由每个 release 的 `release-lock.yaml` 锁定，避免代码、镜像或基线更新后文档仍展示旧成绩。
+Both profiles use Qwen3.6-35B-A3B BF16, DFlash speculative decoding, FlashInfer attention, and a customized Triton/SGLang runtime. Formal performance numbers are locked by each release's `release-lock.yaml` rather than copied into this README, so documentation cannot silently retain stale values after code, image, or baseline changes.
 
-## 交付边界
+## Delivery Boundary
 
-官方复现目标仅覆盖 Linux `ARM64` 上的 `NVIDIA GB10`（例如同规格 DGX Spark）。其他 GPU、驱动、内核、固件或供电条件可以尝试运行，但不能取得严格复现结论。
+The official reproduction target covers only `NVIDIA GB10` on Linux `ARM64`, including a DGX Spark of the same specification. Other GPUs, drivers, kernels, firmware, or power conditions may run in compatibility mode but cannot produce a strict reproduction result.
 
-模型权重不在镜像中，也不在 Git 仓库中。主模型和 DFlash 权重由宿主机从固定 revision 下载，逐文件校验后以只读目录挂载。模型权重不在镜像中这一设计让运行时镜像可以独立审计、升级和签名，也避免重复分发约 68 GiB 的权重。
+Model weights are not included in the image or Git repository. The host downloads the main-model and DFlash weights from pinned revisions, verifies every file, and mounts both directories read-only. Keeping model weights outside the image allows the runtime to be audited, upgraded, and signed independently and avoids redistributing approximately 68 GiB of weights.
 
-锁定的运行必需模型文件合计 `72,874,798,157` bytes（约 67.87 GiB）：
+Locked runtime-required model files total `72,874,798,157` bytes (approximately 67.87 GiB):
 
-- Qwen3.6-35B-A3B：71,926,788,304 bytes。
-- Qwen3.6-35B-A3B-DFlash：948,009,853 bytes。
+- Qwen3.6-35B-A3B: 71,926,788,304 bytes.
+- Qwen3.6-35B-A3B-DFlash: 948,009,853 bytes.
 
-严格 preflight 要求模型根目录所在文件系统至少有 160,000,000,000 bytes 可用空间，用于权重、断点续传临时文件、运行时镜像和结果。
+Strict preflight requires at least 160,000,000,000 bytes free on the filesystem containing the model root for weights, resumable-download temporary files, the runtime image, and results.
 
-## 快速开始
+## Quick Start
 
-前置条件：Python 3.11+、Docker Engine、Docker Compose v2、NVIDIA Container Toolkit（含 `nvidia-container-cli`）、`nvidia-smi` 和 Cosign。执行用户需要访问 Docker daemon；严格测试前应停止其他 GPU workload，使用 NVIDIA 随附的 240W 电源适配器，并满足 release 锁定的驱动、CUDA compatibility、固件与内核约束。DGX Spark 是统一内存架构，preflight 按 `/proc/meminfo` 校验内存，不把 `nvidia-smi` 的 `Memory-Usage: Not Supported` 误判为故障；这是 [NVIDIA 官方文档列出的预期行为](https://docs.nvidia.com/dgx/dgx-spark/known-issues.html#nvidia-smi-reports-memory-usage-not-supported)。
+Prerequisites are Python 3.11+, Docker Engine, Docker Compose v2, NVIDIA Container Toolkit (including `nvidia-container-cli`), `nvidia-smi`, and Cosign. The executing user must be able to access the Docker daemon. Before a strict test, stop other GPU workloads, use the NVIDIA-supplied 240W power adapter, and satisfy the driver, CUDA compatibility, firmware, and kernel constraints in the release. DGX Spark has unified memory, so preflight validates `/proc/meminfo` and does not treat `Memory-Usage: Not Supported` from `nvidia-smi` as a fault; NVIDIA lists this as [expected behavior](https://docs.nvidia.com/dgx/dgx-spark/known-issues.html#nvidia-smi-reports-memory-usage-not-supported).
 
-严格环境报告还包含按候选版本随机盐计算的设备身份承诺，用来区分两次认证是否来自不同的 Linux 机器身份；原始 `/etc/machine-id` 不会写入报告。正式双机认证同时要求不同承诺和人工的独立物理机器声明，因为普通软件报告本身不能替代硬件级远程证明。
+The strict environment report also contains a device identity commitment computed with a candidate-specific random salt. It distinguishes whether two certification runs came from different Linux machine identities without writing raw `/etc/machine-id` into the report. Formal two-machine certification requires both different commitments and a human attestation of independent physical machines because an ordinary software report is not hardware remote attestation.
 
-仓库在第一台参考机验证期间保持 private；公开后沿用下面的固定 HTTPS 地址。以下命令只适用于已经发布的正式 tag；如果 `STABLE_RELEASE` 内容为 `UNRELEASED`，说明双机认证或发布审批尚未完成，仓库不会把一个不存在的 `v1.0.0` 冒充为可用 release。
+The repository remains private while the first reference machine is validated. After publication it will retain the fixed HTTPS address below. These commands apply only to a published formal tag. If `STABLE_RELEASE` contains `UNRELEASED`, two-machine certification or release approval is incomplete, and the repository will not present a nonexistent `v1.0.0` as usable.
 
 ```bash
 git clone https://github.com/Approaching-AI/qwen36-gb10-highspeed.git
 cd qwen36-gb10-highspeed
-export QWEN36_POWER_SUPPLY_ATTESTED=1  # 仅在确认使用 NVIDIA 随附的 240W 适配器后设置
+export QWEN36_POWER_SUPPLY_ATTESTED=1
 ./reproduce.sh cache-on --verify
 ./reproduce.sh cache-off --verify
 ```
 
-默认 `--source auto` 先尝试 Hugging Face，失败后尝试 ModelScope。也可以固定来源：
+By default, `--source auto` tries Hugging Face first and falls back to ModelScope. You can also select a source explicitly:
 
 ```bash
 ./reproduce.sh cache-on --source auto --verify
@@ -44,52 +46,52 @@ export QWEN36_POWER_SUPPLY_ATTESTED=1  # 仅在确认使用 NVIDIA 随附的 240
 ./reproduce.sh cache-on --source modelscope --verify
 ```
 
-首次执行会创建本地 Python 虚拟环境、下载并校验模型、验证镜像签名、按 digest 拉取镜像、启动服务并运行三轮 benchmark。详情见[完整复现指南](docs/reproduction.md)。
+The first run creates a local Python environment, downloads and verifies models, verifies the image signature, pulls the image by digest, starts the service, and runs three benchmark rounds. See the [Complete Reproduction Guide](docs/en/reproduction.md).
 
-## 配置差异
+## Profile Differences
 
-| 项目 | `cache-on` | `cache-off` |
+| Setting | `cache-on` | `cache-off` |
 | --- | --- | --- |
-| Radix Cache | 开启 | 关闭 |
+| Radix Cache | enabled | disabled |
 | static memory fraction | 0.80 | 0.75 |
 | Mamba scheduler | `extra_buffer` | `no_buffer` |
 | DFlash block/window | 12 / 8192 | 12 / 8192 |
 | target/draft attention | FlashInfer / FlashInfer | FlashInfer / FlashInfer |
 | chunk/max prefill tokens | 32768 / 32768 | 32768 / 32768 |
-| CUDA Graph batch sizes | 1、2、4 | 1、2、4 |
+| CUDA Graph batch sizes | 1, 2, 4 | 1, 2, 4 |
 
-可审计的完整参数在 [`cache-on` profile](profiles/cache-on/profile.yaml) 和 [`cache-off` profile](profiles/cache-off/profile.yaml) 中；运行时源码与补丁清单在 [container/source-manifest.txt](container/source-manifest.txt) 中。
+The complete auditable arguments are in the [`cache-on` profile](profiles/cache-on/profile.yaml) and [`cache-off` profile](profiles/cache-off/profile.yaml). Runtime sources and patch hashes are recorded in [container/source-manifest.txt](container/source-manifest.txt).
 
-## 验收结论
+## Acceptance Outcomes
 
-核心 workload 对两套配置都采用 `cold-cache` 口径。TTFT、Prefill 和 Decode 分别计算三轮中位数；每项轮间 CV 必须不高于 3%，三项相对签名参考值都必须在 ±5% 内。
+Both profiles use a `cold-cache` core workload. TTFT, Prefill, and Decode are each reduced to a three-round median. Every across-round CV must be no greater than 3%, and all three metrics must be within ±5% of the signed reference.
 
-一次运行只会得到以下状态之一：
+A run has exactly one of these outcomes:
 
-- `REPRODUCED`：三项均在 ±5%，且稳定性有效。
-- `PERFORMANCE_PASS_BASELINE_DIVERGENCE`：没有性能回退，但至少一项好于基线 5% 以上，需要审计环境或计时口径。
-- `NOT_REPRODUCED`：至少一项低于验收门槛，或运行过程失败。
-- `INVALID_RUN`：至少一项轮间 CV 超过 3%，不把噪声误判成性能失败。
-- `COMPATIBILITY_RUN`：硬件或软件指纹不是严格目标环境。
+- `REPRODUCED`: all three metrics are within ±5% and stability is valid.
+- `PERFORMANCE_PASS_BASELINE_DIVERGENCE`: performance did not regress, but at least one metric is more than 5% better than baseline and requires an environment or timing audit.
+- `NOT_REPRODUCED`: at least one metric is below its acceptance threshold, or execution failed.
+- `INVALID_RUN`: at least one across-round CV exceeds 3%, preventing noise from being mislabeled as a performance failure.
+- `COMPATIBILITY_RUN`: the hardware or software fingerprint is not the strict target environment.
 
-正式 release 还有两级实机认证：
+A formal release has two additional machine-certification levels:
 
-- `REFERENCE_VALIDATED`：在原优化 GB10 上从干净环境验证。
-- `REPRODUCED_ON_SECOND_GB10`：在第二台独立、同规格 GB10 上再次通过。只有达到此级别，才能声称“同硬件可复现”。
+- `REFERENCE_VALIDATED`: validated from a clean environment on the original optimized GB10.
+- `REPRODUCED_ON_SECOND_GB10`: passed again on a second independent GB10 of the same specification. Only this level supports a claim of reproducibility on equivalent hardware.
 
-这里的“双机”门禁由不同的盐化设备身份承诺、独立原始结果和发布者人工确认共同组成；不声称它是 TPM 级物理设备证明。
+The two-machine gate combines distinct salted device identity commitments, independent raw results, and human confirmation by the publisher. It is not presented as TPM-level physical-device proof.
 
-候选构建会明确标记为 `CANDIDATE`，不能冒充上述任一级别。计算公式、缓存语义和统计口径见[基准测试方法](docs/benchmark-methodology.md)。
+Candidate builds are explicitly labeled `CANDIDATE` and cannot impersonate either certification level. See [Benchmark Methodology](docs/en/benchmark-methodology.md) for formulas, cache semantics, and statistical rules.
 
-## 文档
+## Documentation
 
-- [完整复现指南](docs/reproduction.md)
-- [基准测试方法](docs/benchmark-methodology.md)
-- [从源码构建](docs/build-from-source.md)
-- [候选构建与正式发布](docs/release-process.md)
-- [私有参考机验证](docs/private-validation.md)
-- [故障排查](docs/troubleshooting.md)
-- [第三方许可清单](docs/licenses.md)
-- [安全策略](SECURITY.md)
+- [Complete Reproduction Guide](docs/en/reproduction.md)
+- [Benchmark Methodology](docs/en/benchmark-methodology.md)
+- [Build from Source](docs/en/build-from-source.md)
+- [Candidate Build and Formal Release](docs/en/release-process.md)
+- [Private Reference-Machine Validation](docs/en/private-validation.md)
+- [Troubleshooting](docs/en/troubleshooting.md)
+- [Third-Party License Inventory](docs/en/licenses.md)
+- [Security Policy](SECURITY.md)
 
-项目控制代码采用 [Apache License 2.0](LICENSE)。模型、基础镜像和第三方组件仍受各自条款约束；下载或使用前请阅读[第三方许可清单](docs/licenses.md)。
+Project-owned control-plane code is licensed under the [Apache License 2.0](LICENSE). Models, the base image, and third-party components remain subject to their respective terms. Read the [Third-Party License Inventory](docs/en/licenses.md) before downloading or using them.
