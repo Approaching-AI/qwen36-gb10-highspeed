@@ -642,7 +642,13 @@ def _licenses(
         if not path.read_text(encoding="utf-8").strip():
             raise MaterializationError(f"license file is empty: {relative}")
         paths.append(relative)
-    required = {"LICENSE", "NOTICE", "docs/licenses.md"}
+    required = {
+        "LICENSE",
+        "NOTICE",
+        "docs/licenses.md",
+        "docs/en/licenses.md",
+        "docs/zh-CN/licenses.md",
+    }
     missing = sorted(required.difference(paths))
     if missing:
         raise MaterializationError(

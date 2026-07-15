@@ -214,7 +214,19 @@ def test_candidate_binds_supply_chain_and_first_machine_evidence() -> None:
     assert '"supply_chain"' in rendered
     assert '"legal_review": None' in rendered
     assert '"certification_evidence": [f"{relative}/machine-1.json"]' in rendered
-    assert '"license_files": ["LICENSE", "NOTICE", "docs/licenses.md"]' in rendered
+    assert (
+        '"license_files": ["LICENSE", "NOTICE", "docs/licenses.md", '
+        '"docs/en/licenses.md", "docs/zh-CN/licenses.md"]'
+    ) in rendered
+    release_rendered = Path(".github/workflows/release.yml").read_text(
+        encoding="utf-8"
+    )
+    for value in (
+        "docs/licenses.md",
+        "docs/en/licenses.md",
+        "docs/zh-CN/licenses.md",
+    ):
+        assert value in release_rendered
     assert 'root / f"{profile}-host-report.json"' in rendered
     assert '"hardware_fingerprint_sha256": machine_fingerprint' in rendered
     assert '"device_identity_commitment_sha256": device_identity' in rendered

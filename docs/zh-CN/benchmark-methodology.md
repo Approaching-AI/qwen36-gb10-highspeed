@@ -1,3 +1,5 @@
+[English](../en/benchmark-methodology.md) | [简体中文](benchmark-methodology.md)
+
 # 基准测试方法
 
 ## 冻结范围
@@ -47,4 +49,4 @@ abs(ratio - 1) <= 0.05
 
 其余稳定运行是 `NOT_REPRODUCED`。宿主机指纹不完全一致时是 `COMPATIBILITY_RUN`，无论数字多好都不能升级为严格复现。
 
-参考数值只从对应 release 的 `release-lock.yaml` 读取，不从 README、Issue 或手工表格读取。若本地仓库尚无正式 release 目录，则没有可认证参考值；锁文件的生成与校验逻辑可在 [materialize_release.py](../tools/materialize_release.py) 中审计。
+参考数值只从对应 release 的 `release-lock.yaml` 读取，不从 README、Issue 或手工表格读取。若本地仓库尚无正式 release 目录，则没有可认证参考值；锁文件的生成与校验逻辑可在 [materialize_release.py](../../tools/materialize_release.py) 中审计。

@@ -1,3 +1,5 @@
+[English](../en/build-from-source.md) | [简体中文](build-from-source.md)
+
 # 从源码构建运行时
 
 正式 ±5% 基线默认绑定 release lock 中经过签名的 ARM64 镜像 digest。公开 Dockerfile、补丁和调优文件用于透明审计与派生构建，不表示任意本地重建都会得到相同 image digest 或自动继承官方认证。
@@ -8,9 +10,9 @@
 - SGLang 源码身份：`5a15cde858ea09b77116212a39356f2fc51b8584`。
 - Triton Kernels 上游：Triton `v3.6.0`，本仓库应用可见补丁。
 - 无网络安装的 `distro 1.9.0` wheel。
-- 完整文件哈希：[source-manifest.txt](../container/source-manifest.txt)。
+- 完整文件哈希：[source-manifest.txt](../../container/source-manifest.txt)。
 
-构建内容位于 [container/Dockerfile](../container/Dockerfile)，SGLang 差异在 [sglang-overlay.patch](../container/patches/sglang-overlay.patch)，Triton 差异在 [triton-matmul-ogs.patch](../container/patches/triton-matmul-ogs.patch)。Dockerfile 会在覆盖前后执行镜像内自检；构建阶段的 pip 安装使用 vendored wheel 和 `--no-index`。
+构建内容位于 [container/Dockerfile](../../container/Dockerfile)，SGLang 差异在 [sglang-overlay.patch](../../container/patches/sglang-overlay.patch)，Triton 差异在 [triton-matmul-ogs.patch](../../container/patches/triton-matmul-ogs.patch)。Dockerfile 会在覆盖前后执行镜像内自检；构建阶段的 pip 安装使用 vendored wheel 和 `--no-index`。
 
 ## 示例
 

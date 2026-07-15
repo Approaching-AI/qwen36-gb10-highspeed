@@ -918,14 +918,20 @@ def verify_final_release(lock_path: Path, repository_root: Path) -> None:
     if source_manifest != "container/source-manifest.txt":
         raise FinalReleaseVerificationError("container source manifest path mismatch")
 
-    licenses = provenance.get("licenses")
-    if not isinstance(licenses, list) or not {
+    required_licenses = {
         "LICENSE",
         "NOTICE",
         "docs/licenses.md",
-    }.issubset({str(value) for value in licenses}):
+        "docs/en/licenses.md",
+        "docs/zh-CN/licenses.md",
+    }
+    licenses = provenance.get("licenses")
+    if not isinstance(licenses, list) or not required_licenses.issubset(
+        {str(value) for value in licenses}
+    ):
         raise FinalReleaseVerificationError(
-            "release licenses must include LICENSE, NOTICE, and docs/licenses.md"
+            "release licenses must include LICENSE, NOTICE, the license gateway, "
+            "and both language inventories"
         )
     for index, value in enumerate(licenses):
         _, license_path = _safe_file(root, value, f"license[{index}]")

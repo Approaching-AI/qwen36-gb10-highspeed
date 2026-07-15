@@ -1,3 +1,5 @@
+[English](../en/troubleshooting.md) | [简体中文](troubleshooting.md)
+
 # 故障排查
 
 ## 宿主机检查失败
@@ -50,4 +52,4 @@
 
 核心认证是 cold-cache。`cache-on` 的 cache-hit 文件只是补充数据，不参与 ±5% 判定；`cache-off` 必须带禁用 Radix Cache 的锁定参数。不要拿 cache-hit TTFT 与 cold-cache 参考值直接比较，也不要在运行中修改 profile。
 
-公开附件必须遵守[安全策略](../SECURITY.md)：禁止模型权重、secrets、完整 server logs、private network 信息和未脱敏绝对路径。
+公开附件必须遵守[安全策略](../../SECURITY.zh-CN.md)：禁止模型权重、secrets、完整 server logs、private network 信息和未脱敏绝对路径。

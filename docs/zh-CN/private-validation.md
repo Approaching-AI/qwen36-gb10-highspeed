@@ -1,3 +1,5 @@
+[English](../en/private-validation.md) | [简体中文](private-validation.md)
+
 # 私有参考机验证
 
 本流程用于在公开发布前，从私有仓库的干净 `main` checkout 验证原优化 GB10 上的 `cache-on` 与 `cache-off` 配置。通过后状态为 `PRIVATE_REFERENCE_VALIDATED`。它只建立第一台参考机的候选基线，不等于公开正式版本，也不证明其他人已经能在同硬件上复现。
@@ -27,7 +29,7 @@ cd qwen36-gb10-highspeed
 test "$(git branch --show-current)" = main
 test -z "$(git status --porcelain)"
 
-export QWEN36_POWER_SUPPLY_ATTESTED=1  # 仅在人工确认 240W 原装适配器后设置
+export QWEN36_POWER_SUPPLY_ATTESTED=1  # Set only after manually confirming the supplied 240W adapter
 ./validate-private.sh \
   --model-root /path/to/models \
   --profiles all

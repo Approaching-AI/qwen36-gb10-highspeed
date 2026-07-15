@@ -1,3 +1,5 @@
+[English](../en/release-process.md) | [简体中文](release-process.md)
+
 # 候选构建与正式发布流程
 
 本项目把“构建并跑 GPU 性能”和“创建正式 Git tag”拆成两个信任阶段。这样，正式 tag 在创建时已经包含 `releases/<version>/release-lock.yaml`、checksum 和全部公开证据；发布工作流不可能先构建镜像、再生成一个不属于该 tag 的锁文件。
@@ -44,7 +46,7 @@ test -f ".data/candidate/$VERSION/release-lock.yaml"
 mkdir -p "releases/$VERSION"
 cp ".data/candidate/$VERSION/release-lock.yaml" \
   "releases/$VERSION/release-lock.yaml"
-export QWEN36_POWER_SUPPLY_ATTESTED=1  # 确认第二台机器使用 NVIDIA 随附的 240W 适配器
+export QWEN36_POWER_SUPPLY_ATTESTED=1  # Confirm the second machine uses the NVIDIA-supplied 240W adapter
 ./reproduce.sh cache-on --release "$VERSION" --source auto --verify
 ./reproduce.sh cache-off --release "$VERSION" --source auto --verify
 ```

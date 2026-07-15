@@ -1,10 +1,12 @@
+[English](../en/reproduction.md) | [简体中文](reproduction.md)
+
 # 完整复现指南
 
 ## 1. 选择可认证 release
 
 严格复现应在正式 tag 的干净目录执行。仓库根目录的 `STABLE_RELEASE` 给出默认 release；对应的 `releases/<version>/release-lock.yaml` 必须存在，并锁定 Git commit、两个模型的双源 revisions、逐文件哈希、镜像 digest、Cosign 身份、硬件指纹、workload 和参考结果。
 
-如果 release 只有 `CANDIDATE` 状态，或者缺少本地 release lock，它还不能作为公开的一键复现版本。认证等级含义见[项目首页](../README.md#验收结论)。
+如果 release 只有 `CANDIDATE` 状态，或者缺少本地 release lock，它还不能作为公开的一键复现版本。认证等级含义见[项目首页](../../README.zh-CN.md#验收结论)。
 
 ```bash
 git clone https://github.com/Approaching-AI/qwen36-gb10-highspeed.git
@@ -98,4 +100,4 @@ report.md
 
 ## 5. 分享证据
 
-公开 Issue 只提交人工检查过的 `environment.json`、`summary.json` 和 `report.md`。本工具会清理常见用户名、内网地址、令牌和绝对路径，但自动脱敏不是保密保证。不要上传模型文件、`.part` 文件、完整服务日志、shell history 或环境变量转储。需要帮助时先看[故障排查](troubleshooting.md)和[安全策略](../SECURITY.md)。
+公开 Issue 只提交人工检查过的 `environment.json`、`summary.json` 和 `report.md`。本工具会清理常见用户名、内网地址、令牌和绝对路径，但自动脱敏不是保密保证。不要上传模型文件、`.part` 文件、完整服务日志、shell history 或环境变量转储。需要帮助时先看[故障排查](troubleshooting.md)和[安全策略](../../SECURITY.zh-CN.md)。
