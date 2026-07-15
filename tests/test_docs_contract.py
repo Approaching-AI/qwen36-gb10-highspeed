@@ -14,6 +14,13 @@ OPERATIONAL_GUIDES = (
     "troubleshooting.md",
 )
 
+TECHNICAL_GUIDES = (
+    "benchmark-methodology.md",
+    "build-from-source.md",
+    "licenses.md",
+    "release-process.md",
+)
+
 
 def fenced_code_blocks(text: str) -> list[str]:
     return re.findall(r"```[^\n]*\n(.*?)```", text, flags=re.DOTALL)
@@ -47,6 +54,35 @@ def test_operational_guides_have_complete_language_pairs() -> None:
         english, chinese = assert_guide_pair(filename)
         if filename == "private-validation.md":
             for value in required:
+                assert value in english
+                assert value in chinese
+
+
+def test_technical_guides_have_complete_language_pairs() -> None:
+    for filename in TECHNICAL_GUIDES:
+        english, chinese = assert_guide_pair(filename)
+        immutable_token = re.compile(r"(?<![0-9a-f])[0-9a-f]{40,64}(?![0-9a-f])")
+        assert set(immutable_token.findall(english)) == set(
+            immutable_token.findall(chinese)
+        )
+        if filename == "benchmark-methodology.md":
+            for value in ("prompt_tokens / ttft_s", "CV ≤ 3%", "±5%"):
+                assert value in english
+                assert value in chinese
+        if filename == "licenses.md":
+            for value in (
+                "LEGAL_REVIEW_REQUIRED",
+                "approved-upstream-download-only",
+                "redistribution_allowed: false",
+            ):
+                assert value in english
+                assert value in chinese
+        if filename == "release-process.md":
+            for value in (
+                "PRIVATE_REFERENCE_VALIDATED",
+                "UNRELEASED",
+                "REPRODUCED_ON_SECOND_GB10",
+            ):
                 assert value in english
                 assert value in chinese
 
