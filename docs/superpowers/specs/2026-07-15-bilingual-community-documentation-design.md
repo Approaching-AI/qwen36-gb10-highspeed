@@ -52,6 +52,7 @@
 
 ```text
 docs/
+├── licenses.md                 # 兼容 NOTICE 的双语导航页，不复制许可正文
 ├── en/
 │   ├── benchmark-methodology.md
 │   ├── build-from-source.md
@@ -73,16 +74,17 @@ docs/
     └── specs/
 ```
 
-旧的 `docs/*.md` 用户文档在迁移后删除，防止出现第三份无人维护的副本。英文文档之间只链接 `docs/en/`，中文文档之间只链接 `docs/zh-CN/`；每页顶部的语言切换链接指向另一目录中的同名文件。
+除 `docs/licenses.md` 外，旧的 `docs/*.md` 用户文档在迁移后删除，防止出现第三份无人维护的副本。`docs/licenses.md` 只作为根 NOTICE 与既有供应链路径的双语导航页，分别链接两份完整许可证清单，不复制许可正文。英文文档之间只链接 `docs/en/`，中文文档之间只链接 `docs/zh-CN/`；每页顶部的语言切换链接指向另一目录中的同名文件。
 
 ### 许可证发布契约迁移
 
-当前正式发布工具把 `docs/licenses.md` 写死为供应链文件。直接删除该文件会破坏候选物化和最终发布验证。仓库尚未产生正式 release，因此在本次双语改造中原子地把该契约迁移为同时要求：
+当前正式发布工具和 NOTICE 把 `docs/licenses.md` 写死为供应链入口。直接删除该文件会破坏候选物化、最终发布验证和既有 NOTICE。仓库尚未产生正式 release，因此在本次双语改造中保留该路径作为导航页，并原子地把发布契约升级为同时要求：
 
+- `docs/licenses.md`（双语导航页）；
 - `docs/en/licenses.md`；
 - `docs/zh-CN/licenses.md`。
 
-迁移范围包括 `tools/materialize_release.py`、`tools/verify_final_release.py`、`.github/workflows/candidate.yml`、根目录与容器内的 NOTICE，以及相应测试夹具和断言。release lock 的 `licenses` 字段已经是路径列表，无需修改 schema version。迁移只改变许可证清单路径，不改变容器运行时、推理代码、模型、性能数据或法律审核门禁。
+迁移范围包括 `tools/materialize_release.py`、`tools/verify_final_release.py`、`.github/workflows/candidate.yml`、`.github/workflows/release.yml`，以及相应测试夹具和断言。根目录与容器内的 NOTICE 保持不变，因而不需要修改 `container/source-manifest.txt`，也不会改变已验证镜像内容。release lock 的 `licenses` 字段已经是路径列表，无需修改 schema version。迁移只加强许可证清单路径要求，不改变容器运行时、推理代码、模型、性能数据或法律审核门禁。
 
 ### Issue 表单
 
@@ -100,7 +102,7 @@ docs/
 5. 两版都明确记录当前仓库为 private reference，`STABLE_RELEASE` 仍是 `UNRELEASED`，不能声称已经完成公开社区的同硬件复现。
 6. 安全、许可证和 DFlash 法律审核边界不得因翻译而弱化。
 7. 机器生成的验证结果只保留一份；双语说明链接到同一份证据，不复制或改写数据。
-8. 正式候选和 release 必须同时锁定中英文两份许可证清单，不接受旧的单文件路径。
+8. 正式候选和 release 必须同时锁定许可证导航页和中英文两份完整清单，不接受只有旧单文件路径的请求。
 
 ## 导航规则
 
@@ -124,8 +126,9 @@ docs/
 5. 两种语言都包含关键状态 `PRIVATE_REFERENCE_VALIDATED`、`UNRELEASED`，以及 Hugging Face / ModelScope 回退说明；
 6. README 中的关键复现命令和 profile 名称没有丢失；
 7. Issue 表单字段标识符集合一致；
-8. 旧的根级 `docs/*.md` 用户文档不再存在；
-9. 候选物化、最终发布验证、候选工作流和 NOTICE 均使用两份新许可证路径，且拒绝旧路径或缺少任一语言的请求。
+8. 除许可证导航页外，旧的根级 `docs/*.md` 用户文档不再存在；
+9. 候选物化、最终发布验证和两个发布工作流均锁定许可证导航页及两份完整清单，且拒绝缺少任一语言的请求；
+10. 根目录 NOTICE、容器 NOTICE 和 `container/source-manifest.txt` 保持字节不变。
 
 任何文档缺失、链接断裂、关键发布边界丢失或表单字段不一致都会让测试失败。测试只检查结构和关键不可变事实，不用逐句字符串比较两种自然语言，以免把正常翻译差异误判为错误。
 
@@ -158,7 +161,7 @@ docs/
 - 七份用户文档、安全策略、验证说明和复现 Issue 表单均具有完整中英文版本；
 - 双语页面之间导航正确，同语言内部链接无断链；
 - 关键命令、配置、模型来源、性能口径、许可证警告与发布状态在两种语言中一致；
-- 候选物化和最终发布验证同时要求 `docs/en/licenses.md` 与 `docs/zh-CN/licenses.md`，不再引用旧路径；
+- 候选物化和最终发布验证同时要求 `docs/licenses.md`、`docs/en/licenses.md` 与 `docs/zh-CN/licenses.md`，不能只提交旧路径；
 - 所有自动化门禁通过；
 - PR 已合并到 private 仓库 `main`，远端临时分支已删除；
 - 最终提交没有触发 GitHub 托管 Actions；
