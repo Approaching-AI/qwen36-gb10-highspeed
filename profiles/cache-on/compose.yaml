@@ -48,8 +48,6 @@ services:
       - flashinfer
       - --speculative-draft-window-size
       - "8192"
-      - --moe-runner-backend
-      - triton_kernel
       - --prefill-attention-backend
       - flashinfer
       - --decode-attention-backend
