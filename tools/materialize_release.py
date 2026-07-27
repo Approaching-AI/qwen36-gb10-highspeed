@@ -28,6 +28,11 @@ from qwen36_repro.lockfile import (
     validate_strict_hardware_spec,
 )
 from qwen36_repro.metrics import evaluate
+from qwen36_repro.public_evidence import (
+    PublicEvidenceError,
+    assert_public_text,
+)
+
 
 def _load_sibling(name: str) -> Any:
     module_name = f"_qwen36_{name}"
@@ -47,10 +52,6 @@ compare_manifests = _manifest_tool.compare_manifests
 load_manifest = _manifest_tool.load_manifest
 
 _scanner = _load_sibling("scan_public_tree")
-HOME_RE = _scanner.HOME_RE
-PASSWORD_RE = _scanner.PASSWORD_RE
-PRIVATE_IP_RE = _scanner.PRIVATE_IP_RE
-TOKEN_RE = _scanner.TOKEN_RE
 find_violations = _scanner.find_violations
 
 
@@ -138,14 +139,10 @@ def _repository_path(root: Path, value: object, label: str) -> tuple[str, Path]:
 
 
 def _assert_public_text(text: str, label: str) -> None:
-    for pattern, description in (
-        (PRIVATE_IP_RE, "private IPv4 value"),
-        (HOME_RE, "private home path"),
-        (TOKEN_RE, "access token"),
-        (PASSWORD_RE, "password assignment"),
-    ):
-        if pattern.search(text):
-            raise MaterializationError(f"{label} contains {description}")
+    try:
+        assert_public_text(text, label)
+    except PublicEvidenceError as error:
+        raise MaterializationError(str(error)) from error
 
 
 def _read_json(path: Path, label: str) -> object:

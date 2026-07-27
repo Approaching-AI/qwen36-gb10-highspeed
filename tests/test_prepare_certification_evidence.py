@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import errno
 from hashlib import sha256
 import importlib.util
 import json
@@ -13,6 +14,7 @@ from typing import Callable
 import pytest
 import yaml
 
+import qwen36_repro.certification_io as certification_io
 from qwen36_repro.cli import write_run_artifacts
 
 
@@ -59,6 +61,7 @@ def _write_yaml(path: Path, value: object) -> None:
 class EvidenceFixture:
     root: Path
     candidate_lock: Path
+    first_evidence: Path
     cache_on_run: Path
     cache_off_run: Path
     output: Path
@@ -148,6 +151,27 @@ def _candidate_lock(root: Path) -> dict[str, object]:
                     }
                 ]
             },
+            "certification": [
+                {
+                    "machine_id": "test14",
+                    "hardware_fingerprint_sha256": "d" * 64,
+                    "device_identity_commitment_sha256": sha256(
+                        b"test14-device"
+                    ).hexdigest(),
+                    "profiles": {
+                        "cache-on": {
+                            "raw_results_sha256": sha256(
+                                b"test14-cache-on"
+                            ).hexdigest(),
+                        },
+                        "cache-off": {
+                            "raw_results_sha256": sha256(
+                                b"test14-cache-off"
+                            ).hexdigest(),
+                        },
+                    },
+                }
+            ],
         },
         "hardware": {
             "os": "linux",
@@ -199,7 +223,6 @@ def evidence_fixture(tmp_path: Path) -> EvidenceFixture:
     root.mkdir()
     raw_lock = _candidate_lock(root)
     candidate_lock = root / ".data/candidate/v1.0.0/release-lock.yaml"
-    _write_yaml(candidate_lock, raw_lock)
     memory_mib = 122880
     total_memory_bytes = memory_mib * 1024 * 1024
     available_memory_bytes = 100_000_000_000
@@ -246,6 +269,93 @@ def evidence_fixture(tmp_path: Path) -> EvidenceFixture:
         "hardware_fingerprint_sha256": fingerprint,
         "device_identity_commitment_sha256": commitment,
     }
+    first_commitment = sha256(b"test14-device").hexdigest()
+    first_profiles: dict[str, dict[str, str]] = {}
+    for name, metric_delta in (
+        ("cache-on", -0.01),
+        ("cache-off", 0.01),
+    ):
+        first_run = root / f".data/first/{name}"
+        first_run.mkdir(parents=True, exist_ok=True)
+        reference = raw_lock["profiles"][name]["reference"]  # type: ignore[index]
+        first_raw = first_run / "raw-results.json"
+        _write_json(
+            first_raw,
+            {
+                "core": [
+                    {
+                        "round": round_number,
+                        "ttft_ms": (
+                            reference["ttft_ms"]
+                            * (1 + metric_delta)
+                        ),
+                        "prefill_tps": (
+                            reference["prefill_tps"]
+                            * (1 - metric_delta)
+                        ),
+                        "decode_tps": (
+                            reference["decode_tps"]
+                            * (1 - metric_delta)
+                        ),
+                    }
+                    for round_number in (1, 2, 3)
+                ]
+            },
+        )
+        first_environment = first_run / "environment.json"
+        first_host = dict(host)
+        first_host[
+            "device_identity_commitment_sha256"
+        ] = first_commitment
+        _write_json(
+            first_environment,
+            {
+                "release": "v1.0.0",
+                "profile": name,
+                "host": first_host,
+            },
+        )
+        locked_profile = raw_lock["profiles"][name]  # type: ignore[index]
+        first_profiles[name] = {
+            "status": "REPRODUCED",
+            "raw_results": first_raw.relative_to(root).as_posix(),
+            "environment": (
+                first_environment.relative_to(root).as_posix()
+            ),
+            "profile_sha256": locked_profile["profile_sha256"],
+            "compose_sha256": locked_profile["compose_sha256"],
+            "workload_sha256": locked_profile["workload_sha256"],
+        }
+    raw_lock["provenance"]["certification"] = [  # type: ignore[index]
+        {
+            "machine_id": "test14",
+            "hardware_fingerprint_sha256": fingerprint,
+            "device_identity_commitment_sha256": first_commitment,
+            "profiles": {
+                name: {
+                    "raw_results_sha256": _sha256(
+                        root / first_profiles[name]["raw_results"]
+                    )
+                }
+                for name in ("cache-on", "cache-off")
+            },
+        }
+    ]
+    first_evidence = root / ".data/first/test14.json"
+    _write_json(
+        first_evidence,
+        {
+            "schema_version": 1,
+            "machine_id": "test14",
+            "release": "v1.0.0",
+            "image_ref": raw_lock["profiles"]["cache-on"]["image"]["ref"],  # type: ignore[index]
+            "hardware_fingerprint_sha256": fingerprint,
+            "device_identity_commitment_sha256": first_commitment,
+            "independent_physical_machine_attested": True,
+            "profiles": first_profiles,
+        },
+    )
+    _write_yaml(candidate_lock, raw_lock)
     runs: dict[str, Path] = {}
     for name in ("cache-on", "cache-off"):
         run_dir = root / f".data/second/{name}"
@@ -273,6 +383,7 @@ def evidence_fixture(tmp_path: Path) -> EvidenceFixture:
     return EvidenceFixture(
         root=root,
         candidate_lock=candidate_lock,
+        first_evidence=first_evidence,
         cache_on_run=runs["cache-on"],
         cache_off_run=runs["cache-off"],
         output=root / ".data/second/test15.json",
@@ -312,6 +423,18 @@ def _mutate_json(path: Path, mutation: Callable[[dict[str, object]], None]) -> N
     value = _read_json(path)
     mutation(value)
     _write_json(path, value)
+
+
+def _write_candidate_and_run_locks(
+    fixture: EvidenceFixture,
+    raw_lock: dict[str, object],
+) -> None:
+    _write_yaml(fixture.candidate_lock, raw_lock)
+    for run in (fixture.cache_on_run, fixture.cache_off_run):
+        shutil.copyfile(
+            fixture.candidate_lock,
+            run / "release-lock.yaml",
+        )
 
 
 def _output_artifacts(fixture: EvidenceFixture) -> list[Path]:
@@ -374,6 +497,35 @@ def test_prepare_evidence_writes_canonical_second_machine_document(
     )
 
 
+def test_supports_repository_root_output(
+    evidence_fixture: EvidenceFixture,
+) -> None:
+    output = evidence_fixture.root / "test15.json"
+
+    result = _prepare(evidence_fixture, output=output)
+
+    assert _read_json(output) == result
+
+
+def test_supports_repository_root_candidate_lock(
+    evidence_fixture: EvidenceFixture,
+) -> None:
+    candidate = evidence_fixture.root / "release-lock.yaml"
+    evidence_fixture.candidate_lock.rename(candidate)
+    for run in (
+        evidence_fixture.cache_on_run,
+        evidence_fixture.cache_off_run,
+    ):
+        shutil.copyfile(candidate, run / "release-lock.yaml")
+
+    result = _prepare(
+        evidence_fixture,
+        candidate_lock=candidate,
+    )
+
+    assert result["machine_id"] == "test15"
+
+
 def test_rejects_non_reproduced_summary(
     evidence_fixture: EvidenceFixture,
 ) -> None:
@@ -431,6 +583,97 @@ def test_rejects_non_candidate_lock(evidence_fixture: EvidenceFixture) -> None:
     raw_lock["release_state"] = "final"
     _write_yaml(evidence_fixture.candidate_lock, raw_lock)
     _assert_rejected(evidence_fixture, "release_state.*candidate")
+
+
+@pytest.mark.parametrize("entry_count", (0, 2))
+def test_requires_exactly_one_candidate_first_machine_certification(
+    evidence_fixture: EvidenceFixture,
+    entry_count: int,
+) -> None:
+    raw_lock = yaml.safe_load(
+        evidence_fixture.candidate_lock.read_text(encoding="utf-8")
+    )
+    first = raw_lock["provenance"]["certification"][0]
+    raw_lock["provenance"]["certification"] = [
+        dict(first) for _ in range(entry_count)
+    ]
+    _write_candidate_and_run_locks(evidence_fixture, raw_lock)
+
+    _assert_rejected(evidence_fixture, "first-machine certification")
+
+
+def test_rejects_second_machine_id_equal_to_candidate_first_machine(
+    evidence_fixture: EvidenceFixture,
+) -> None:
+    _assert_rejected(
+        evidence_fixture,
+        "machine.*distinct",
+        machine_id="test14",
+    )
+
+
+def test_rejects_second_device_commitment_equal_to_first_machine(
+    evidence_fixture: EvidenceFixture,
+) -> None:
+    raw_lock = yaml.safe_load(
+        evidence_fixture.candidate_lock.read_text(encoding="utf-8")
+    )
+    first_commitment = raw_lock["provenance"]["certification"][0][
+        "device_identity_commitment_sha256"
+    ]
+    for run in (
+        evidence_fixture.cache_on_run,
+        evidence_fixture.cache_off_run,
+    ):
+        _mutate_json(
+            run / "environment.json",
+            lambda document: document["host"].__setitem__(
+                "device_identity_commitment_sha256",
+                first_commitment,
+            ),
+        )
+
+    _assert_rejected(evidence_fixture, "device.*distinct")
+
+
+@pytest.mark.parametrize("profile", ("cache-on", "cache-off"))
+def test_rejects_second_raw_hash_equal_to_first_machine(
+    evidence_fixture: EvidenceFixture,
+    profile: str,
+) -> None:
+    raw_lock = yaml.safe_load(
+        evidence_fixture.candidate_lock.read_text(encoding="utf-8")
+    )
+    raw_lock["provenance"]["certification"][0]["profiles"][profile][
+        "raw_results_sha256"
+    ] = _sha256(
+        evidence_fixture.root
+        / f".data/second/{profile}/raw-results.json"
+    )
+    _write_candidate_and_run_locks(evidence_fixture, raw_lock)
+
+    _assert_rejected(evidence_fixture, "raw results.*distinct")
+
+
+def test_rejects_duplicate_second_machine_raw_hashes(
+    evidence_fixture: EvidenceFixture,
+) -> None:
+    cache_on_raw = (
+        evidence_fixture.cache_on_run / "raw-results.json"
+    )
+    shutil.copyfile(
+        cache_on_raw,
+        evidence_fixture.cache_off_run / "raw-results.json",
+    )
+    raw_lock = yaml.safe_load(
+        evidence_fixture.candidate_lock.read_text(encoding="utf-8")
+    )
+    raw_lock["profiles"]["cache-off"]["reference"] = dict(
+        raw_lock["profiles"]["cache-on"]["reference"]
+    )
+    _write_candidate_and_run_locks(evidence_fixture, raw_lock)
+
+    _assert_rejected(evidence_fixture, "raw results.*distinct")
 
 
 def test_rejects_overflowing_candidate_numeric_value(
@@ -725,6 +968,37 @@ def test_rejects_invalid_raw_benchmark_rows(
     _assert_rejected(evidence_fixture, "raw results")
 
 
+@pytest.mark.parametrize("artifact", ("raw-results", "environment"))
+@pytest.mark.parametrize(
+    "private_value",
+    (
+        "gh" + "p_abcdefghijklmnopqrstuvwxyz",
+        "h" + "f_abcdefghijklmnopqrstuvwxyz",
+        "github" + "_pat_abcdefghijklmnopqrstuvwxyz",
+        "connect 192." + "168.10.24 now",
+        "/" + "Users/private-user/model",
+        "/" + "home/private-user/model",
+        "pass" + "word=unpublished-value",
+        "sec" + "ret: unpublished-value",
+    ),
+)
+def test_rejects_private_text_in_referenced_artifact_snapshot(
+    evidence_fixture: EvidenceFixture,
+    artifact: str,
+    private_value: str,
+) -> None:
+    path = evidence_fixture.cache_on_run / f"{artifact}.json"
+    _mutate_json(
+        path,
+        lambda document: document.__setitem__(
+            "unused_private_field",
+            private_value,
+        ),
+    )
+
+    _assert_rejected(evidence_fixture, "public")
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     (
@@ -860,6 +1134,146 @@ def test_rejects_explicit_path_traversal_inside_repository(
     )
 
 
+@pytest.mark.parametrize(
+    ("location", "trigger_label"),
+    (
+        ("candidate", "candidate lock"),
+        ("run", "cache-on run summary.json"),
+        ("profile", "candidate cache-on profile"),
+    ),
+)
+def test_rejects_intermediate_directory_symlink_swap_before_input_open(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    location: str,
+    trigger_label: str,
+) -> None:
+    fixture = evidence_fixture
+    outside = fixture.root.parent / f"outside-{location}"
+    if location == "candidate":
+        victim = fixture.candidate_lock.parent.parent
+    elif location == "run":
+        victim = fixture.cache_on_run
+    else:
+        victim = fixture.root / "profiles/cache-on"
+    shutil.copytree(victim, outside)
+    backup = victim.with_name(f"{victim.name}-original")
+    original_read = tool._read_snapshot
+    swapped = False
+
+    def swap_then_read(path: Path, label: str):
+        nonlocal swapped
+        if not swapped and label == trigger_label:
+            victim.rename(backup)
+            victim.symlink_to(outside, target_is_directory=True)
+            swapped = True
+        return original_read(path, label)
+
+    monkeypatch.setattr(tool, "_read_snapshot", swap_then_read)
+
+    with pytest.raises(tool.EvidenceError):
+        _prepare(fixture)
+
+    assert swapped
+    assert not fixture.output.exists()
+
+
+def test_output_parent_intermediate_symlink_swap_never_publishes_outside(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = evidence_fixture
+    victim = fixture.root / ".data"
+    outside = fixture.root.parent / "outside-data"
+    shutil.copytree(victim, outside)
+    backup = fixture.root / ".data-original"
+    original_write = tool._atomic_write_json
+
+    def swap_then_write(*args: object, **kwargs: object) -> None:
+        victim.rename(backup)
+        victim.symlink_to(outside, target_is_directory=True)
+        original_write(*args, **kwargs)
+
+    monkeypatch.setattr(tool, "_atomic_write_json", swap_then_write)
+
+    with pytest.raises(tool.EvidenceError):
+        _prepare(fixture)
+
+    assert not (outside / "second/test15.json").exists()
+
+
+def test_rejects_run_directory_regular_replacement_before_artifact_open(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = evidence_fixture
+    victim = fixture.cache_on_run
+    backup = victim.with_name("cache-on-original")
+    original_read = tool._read_snapshot
+    replaced = False
+
+    def replace_then_read(path: Path, label: str):
+        nonlocal replaced
+        if not replaced and label == "cache-on run summary.json":
+            victim.rename(backup)
+            shutil.copytree(backup, victim)
+            replaced = True
+        return original_read(path, label)
+
+    monkeypatch.setattr(tool, "_read_snapshot", replace_then_read)
+
+    with pytest.raises(
+        tool.EvidenceError,
+        match="directory changed",
+    ):
+        _prepare(fixture)
+
+    assert replaced
+    assert not fixture.output.exists()
+
+
+def test_output_parent_move_outside_repository_is_rejected(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = evidence_fixture
+    output_parent = fixture.root / "publish"
+    output_parent.mkdir()
+    outside = fixture.root.parent / "moved-publish"
+    original_write = tool._atomic_write_json
+
+    def move_then_write(*args: object, **kwargs: object) -> None:
+        output_parent.rename(outside)
+        original_write(*args, **kwargs)
+
+    monkeypatch.setattr(tool, "_atomic_write_json", move_then_write)
+
+    with pytest.raises(
+        tool.EvidenceError,
+        match="output parent changed",
+    ):
+        _prepare(fixture, output=output_parent / "test15.json")
+
+    assert not (outside / "test15.json").exists()
+
+
+def test_rejects_private_text_in_emitted_artifact_path(
+    evidence_fixture: EvidenceFixture,
+) -> None:
+    unsafe_run = (
+        evidence_fixture.root
+        / ("alt/" + "Users/private-user/cache-on")
+    )
+    unsafe_run.parent.mkdir(parents=True)
+    evidence_fixture.cache_on_run.rename(unsafe_run)
+
+    _assert_rejected(
+        evidence_fixture,
+        "public",
+        cache_on_run=unsafe_run,
+    )
+
+
 def test_rejects_unsafe_control_characters_in_emitted_paths(
     evidence_fixture: EvidenceFixture,
 ) -> None:
@@ -894,6 +1308,74 @@ def test_rejects_missing_fixed_run_artifact(
 ) -> None:
     (evidence_fixture.cache_on_run / filename).unlink()
     _assert_rejected(evidence_fixture, filename)
+
+
+@pytest.mark.parametrize(
+    ("artifact", "size"),
+    (
+        ("candidate", 5 * 1024 * 1024),
+        ("environment", 3 * 1024 * 1024),
+        ("raw-results", 33 * 1024 * 1024),
+        ("profile", 3 * 1024 * 1024),
+    ),
+)
+def test_rejects_oversized_or_sparse_input_before_reading(
+    evidence_fixture: EvidenceFixture,
+    artifact: str,
+    size: int,
+) -> None:
+    paths = {
+        "candidate": evidence_fixture.candidate_lock,
+        "environment": (
+            evidence_fixture.cache_on_run / "environment.json"
+        ),
+        "raw-results": (
+            evidence_fixture.cache_on_run / "raw-results.json"
+        ),
+        "profile": (
+            evidence_fixture.root / "profiles/cache-on/profile.yaml"
+        ),
+    }
+    with paths[artifact].open("r+b") as handle:
+        handle.truncate(size)
+
+    _assert_rejected(evidence_fixture, "size limit")
+
+
+def test_cli_deep_json_error_is_controlled_and_path_safe(
+    evidence_fixture: EvidenceFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    raw_results = evidence_fixture.cache_on_run / "raw-results.json"
+    raw_results.write_text(
+        '{"core":' + ("[" * 5000) + "0" + ("]" * 5000) + "}",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(SystemExit) as raised:
+        tool.main(
+            [
+                "--repository-root",
+                str(evidence_fixture.root),
+                "--candidate-lock",
+                str(evidence_fixture.candidate_lock),
+                "--machine-id",
+                "test15",
+                "--cache-on-run",
+                str(evidence_fixture.cache_on_run),
+                "--cache-off-run",
+                str(evidence_fixture.cache_off_run),
+                "--independent-physical-machine-attested",
+                "--output",
+                str(evidence_fixture.output),
+            ]
+        )
+
+    captured = capsys.readouterr()
+    assert raised.value.code == 2
+    assert "traceback" not in captured.err.lower()
+    assert str(evidence_fixture.root) not in captured.err
+    assert _output_artifacts(evidence_fixture) == []
 
 
 @pytest.mark.parametrize("invalid", ("malformed", "mutable-image"))
@@ -1269,6 +1751,97 @@ def test_publish_precondition_race_cleans_owned_temporary_file(
     )
 
 
+def test_publish_capability_failure_precedes_temporary_creation(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unavailable(*_args: object, **_kwargs: object) -> None:
+        raise tool.EvidenceError(
+            "atomic no-clobber publication is unavailable"
+        )
+
+    monkeypatch.setattr(
+        tool,
+        "_require_exclusive_publish_capability",
+        unavailable,
+    )
+
+    with pytest.raises(tool.EvidenceError, match="unavailable"):
+        _prepare(evidence_fixture)
+
+    assert _output_artifacts(evidence_fixture) == []
+
+
+def test_unsupported_filesystem_is_detected_before_output_temporary(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unsupported(
+        _parent_descriptor: int,
+        source: str,
+        _destination: str,
+    ) -> int:
+        if source.startswith(".certification-capability-source-"):
+            return errno.ENOENT
+        return errno.EINVAL
+
+    monkeypatch.setattr(
+        certification_io,
+        "_native_rename_noreplace",
+        unsupported,
+    )
+
+    with pytest.raises(tool.EvidenceError, match="unavailable"):
+        _prepare(evidence_fixture)
+
+    assert _output_artifacts(evidence_fixture) == []
+    assert not list(
+        evidence_fixture.output.parent.glob(
+            ".certification-capability-*"
+        )
+    )
+
+
+def test_direct_close_failure_after_publication_has_no_live_destination(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original_verify = tool._verify_published_output
+    original_close = os.close
+    publication_verified = False
+    failed = False
+
+    def verify_then_arm(*args: object, **kwargs: object) -> None:
+        nonlocal publication_verified
+        original_verify(*args, **kwargs)
+        publication_verified = True
+
+    def fail_direct_close(descriptor: int) -> None:
+        nonlocal failed
+        if publication_verified and not failed:
+            failed = True
+            raise OSError("injected direct close failure")
+        original_close(descriptor)
+
+    monkeypatch.setattr(
+        tool,
+        "_verify_published_output",
+        verify_then_arm,
+    )
+    monkeypatch.setattr(
+        tool,
+        "_close_fd",
+        lambda descriptor: original_close(descriptor),
+    )
+    monkeypatch.setattr(os, "close", fail_direct_close)
+
+    with pytest.raises(tool.EvidenceError, match="unable"):
+        _prepare(evidence_fixture)
+
+    assert failed
+    assert not evidence_fixture.output.exists()
+
+
 @pytest.mark.parametrize("failure_call", (1, 2))
 def test_fsync_failure_leaves_no_output_or_temporary_file(
     evidence_fixture: EvidenceFixture,
@@ -1310,6 +1883,28 @@ def test_close_failure_leaves_no_output_or_temporary_file(
         original_close(descriptor)
 
     monkeypatch.setattr(tool, "_close_fd", fail_close)
+
+    with pytest.raises(tool.EvidenceError, match="unable to write output"):
+        _prepare(evidence_fixture)
+
+    assert _output_artifacts(evidence_fixture) == []
+
+
+def test_close_then_raise_still_rolls_back_published_output(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original_close = tool._close_fd
+    calls = 0
+
+    def close_then_fail(descriptor: int) -> None:
+        nonlocal calls
+        calls += 1
+        original_close(descriptor)
+        if calls == 2:
+            raise OSError("injected post-close failure")
+
+    monkeypatch.setattr(tool, "_close_fd", close_then_fail)
 
     with pytest.raises(tool.EvidenceError, match="unable to write output"):
         _prepare(evidence_fixture)
@@ -1472,11 +2067,14 @@ def test_prepared_evidence_passes_authoritative_materializer_certification(
     evidence, paths = materializer._certification(
         {
             "certification_evidence": [
+                fixture.first_evidence.relative_to(
+                    fixture.root
+                ).as_posix(),
                 fixture.output.relative_to(fixture.root).as_posix()
             ]
         },
         fixture.root,
-        "candidate",
+        "final",
         "v1.0.0",
         fixture.image_ref,
         raw_lock["profiles"],
@@ -1485,6 +2083,22 @@ def test_prepared_evidence_passes_authoritative_materializer_certification(
     )
 
     assert prepared["machine_id"] == "test15"
-    assert evidence[0]["machine_id"] == "test15"
-    assert set(evidence[0]["profiles"]) == {"cache-on", "cache-off"}
+    assert [item["machine_id"] for item in evidence] == [
+        "test14",
+        "test15",
+    ]
+    assert set(evidence[1]["profiles"]) == {"cache-on", "cache-off"}
+    assert len(
+        {
+            profile["raw_results_sha256"]
+            for item in evidence
+            for profile in item["profiles"].values()
+        }
+    ) == 4
+    assert len(
+        {
+            item["device_identity_commitment_sha256"]
+            for item in evidence
+        }
+    ) == 2
     assert fixture.output.relative_to(fixture.root).as_posix() in paths
