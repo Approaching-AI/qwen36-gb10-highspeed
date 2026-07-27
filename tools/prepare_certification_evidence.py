@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 from dataclasses import dataclass
+import errno
 from hashlib import sha256
 import json
 import os
@@ -10,6 +12,7 @@ from pathlib import Path, PurePosixPath
 import re
 import secrets
 import stat
+import sys
 import tempfile
 from typing import Any, Sequence
 
@@ -542,6 +545,185 @@ def _close_fd(descriptor: int) -> None:
     os.close(descriptor)
 
 
+def _status_identity(status: os.stat_result) -> tuple[int, int]:
+    return status.st_dev, status.st_ino
+
+
+def _isolate_name(
+    parent_descriptor: int,
+    name: str,
+) -> None:
+    for _attempt in range(100):
+        isolated_name = (
+            f".certification-abandoned-{secrets.token_hex(12)}"
+        )
+        try:
+            _rename_noreplace(
+                parent_descriptor,
+                name,
+                isolated_name,
+            )
+            return
+        except EvidenceError as error:
+            if str(error) == "output must not already exist":
+                continue
+            return
+        except OSError:
+            return
+
+
+def _verify_temporary_publication_identity(
+    parent_descriptor: int,
+    temporary_descriptor: int,
+    temporary_name: str,
+    protected_identities: set[tuple[int, int]],
+) -> None:
+    descriptor_status = os.fstat(temporary_descriptor)
+    name_status = os.stat(
+        temporary_name,
+        dir_fd=parent_descriptor,
+        follow_symlinks=False,
+    )
+    identity = _status_identity(descriptor_status)
+    if (
+        not stat.S_ISREG(descriptor_status.st_mode)
+        or not stat.S_ISREG(name_status.st_mode)
+        or _status_identity(name_status) != identity
+        or descriptor_status.st_nlink != 1
+        or name_status.st_nlink != 1
+        or identity in protected_identities
+    ):
+        raise EvidenceError("output publication identity changed")
+
+
+def _verify_published_output(
+    parent_descriptor: int,
+    temporary_descriptor: int,
+    target_name: str,
+    content: bytes,
+    protected_identities: set[tuple[int, int]],
+) -> None:
+    temporary_status = os.fstat(temporary_descriptor)
+    temporary_identity = _status_identity(temporary_status)
+    destination_status = os.stat(
+        target_name,
+        dir_fd=parent_descriptor,
+        follow_symlinks=False,
+    )
+    if (
+        not stat.S_ISREG(temporary_status.st_mode)
+        or not stat.S_ISREG(destination_status.st_mode)
+        or _status_identity(destination_status) != temporary_identity
+        or temporary_status.st_nlink != 1
+        or destination_status.st_nlink != 1
+        or temporary_identity in protected_identities
+    ):
+        raise EvidenceError("output publication identity changed")
+
+    destination_descriptor: int | None = None
+    try:
+        destination_descriptor = os.open(
+            target_name,
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+            dir_fd=parent_descriptor,
+        )
+        opened_status = os.fstat(destination_descriptor)
+        if (
+            not stat.S_ISREG(opened_status.st_mode)
+            or _status_identity(opened_status) != temporary_identity
+            or opened_status.st_nlink != 1
+            or opened_status.st_size != len(content)
+        ):
+            raise EvidenceError("output publication identity changed")
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(destination_descriptor, 8 * 1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        published_content = b"".join(chunks)
+        final_opened_status = os.fstat(destination_descriptor)
+    finally:
+        if destination_descriptor is not None:
+            os.close(destination_descriptor)
+
+    final_destination_status = os.stat(
+        target_name,
+        dir_fd=parent_descriptor,
+        follow_symlinks=False,
+    )
+    if (
+        _status_identity(final_opened_status) != temporary_identity
+        or final_opened_status.st_nlink != 1
+        or final_opened_status.st_size != len(content)
+        or not stat.S_ISREG(final_destination_status.st_mode)
+        or _status_identity(final_destination_status) != temporary_identity
+        or final_destination_status.st_nlink != 1
+        or published_content != content
+        or sha256(published_content).digest() != sha256(content).digest()
+    ):
+        raise EvidenceError("published output verification failed")
+
+
+def _rename_noreplace(
+    parent_descriptor: int,
+    source_name: str,
+    destination_name: str,
+) -> None:
+    library = ctypes.CDLL(None, use_errno=True)
+    source = os.fsencode(source_name)
+    destination = os.fsencode(destination_name)
+    if sys.platform == "darwin":
+        rename = library.renameatx_np
+        rename.argtypes = (
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_uint,
+        )
+        rename.restype = ctypes.c_int
+        result = rename(
+            parent_descriptor,
+            source,
+            parent_descriptor,
+            destination,
+            0x00000004,
+        )
+    elif sys.platform.startswith("linux"):
+        try:
+            rename = library.renameat2
+        except AttributeError as error:
+            raise EvidenceError(
+                "atomic no-clobber publication is unavailable"
+            ) from error
+        rename.argtypes = (
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_uint,
+        )
+        rename.restype = ctypes.c_int
+        result = rename(
+            parent_descriptor,
+            source,
+            parent_descriptor,
+            destination,
+            0x00000001,
+        )
+    else:
+        raise EvidenceError(
+            "atomic no-clobber publication is unavailable"
+        )
+    if result == 0:
+        return
+    error_number = ctypes.get_errno()
+    if error_number in (errno.EEXIST, errno.ENOTEMPTY):
+        raise EvidenceError("output must not already exist")
+    raise OSError(error_number, "atomic output publication failed")
+
+
 def _atomic_write_json(
     target: OutputTarget,
     value: dict[str, object],
@@ -554,6 +736,7 @@ def _atomic_write_json(
     parent_descriptor: int | None = None
     temporary_descriptor: int | None = None
     temporary_name: str | None = None
+    owned_temporary_identity: tuple[int, int] | None = None
     published = False
     try:
         parent_descriptor = os.open(
@@ -599,9 +782,9 @@ def _atomic_write_json(
         if temporary_descriptor is None:
             raise EvidenceError("unable to create unique temporary output")
         temporary_status = os.fstat(temporary_descriptor)
+        owned_temporary_identity = _status_identity(temporary_status)
         if (
-            (temporary_status.st_dev, temporary_status.st_ino)
-            in protected_identities
+            owned_temporary_identity in protected_identities
         ):
             raise EvidenceError(
                 "temporary output must not alias a protected input"
@@ -614,55 +797,55 @@ def _atomic_write_json(
                 raise OSError("short output write")
             offset += written
         os.fsync(temporary_descriptor)
-        _close_fd(temporary_descriptor)
-        temporary_descriptor = None
 
         _revalidate_snapshots(snapshots)
-        os.link(
+        _verify_temporary_publication_identity(
+            parent_descriptor,
+            temporary_descriptor,
+            temporary_name,
+            protected_identities,
+        )
+        _rename_noreplace(
+            parent_descriptor,
             temporary_name,
             target.name,
-            src_dir_fd=parent_descriptor,
-            dst_dir_fd=parent_descriptor,
-            follow_symlinks=False,
         )
         published = True
-        os.unlink(temporary_name, dir_fd=parent_descriptor)
         temporary_name = None
+        _verify_published_output(
+            parent_descriptor,
+            temporary_descriptor,
+            target.name,
+            content,
+            protected_identities,
+        )
         os.fsync(parent_descriptor)
+        _close_fd(temporary_descriptor)
+        temporary_descriptor = None
         _close_fd(parent_descriptor)
         parent_descriptor = None
     except (EvidenceError, OSError) as error:
+        if parent_descriptor is not None:
+            if published:
+                _isolate_name(
+                    parent_descriptor,
+                    target.name,
+                )
+            if temporary_name is not None:
+                _isolate_name(
+                    parent_descriptor,
+                    temporary_name,
+                )
+            try:
+                os.fsync(parent_descriptor)
+            except OSError:
+                pass
         if temporary_descriptor is not None:
             try:
                 os.close(temporary_descriptor)
             except OSError:
                 pass
         if parent_descriptor is not None:
-            if published:
-                try:
-                    os.unlink(target.name, dir_fd=parent_descriptor)
-                except OSError:
-                    try:
-                        target.path.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-            if temporary_name is not None:
-                try:
-                    os.unlink(
-                        temporary_name,
-                        dir_fd=parent_descriptor,
-                    )
-                except OSError:
-                    try:
-                        (target.parent / temporary_name).unlink(
-                            missing_ok=True
-                        )
-                    except OSError:
-                        pass
-            try:
-                os.fsync(parent_descriptor)
-            except OSError:
-                pass
             try:
                 os.close(parent_descriptor)
             except OSError:

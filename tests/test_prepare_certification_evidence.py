@@ -1010,6 +1010,193 @@ def test_rejects_input_mutation_after_snapshot(
     assert not evidence_fixture.output.exists()
 
 
+def test_rejects_temporary_output_swap_before_publication(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = evidence_fixture
+    original_files = {
+        path.relative_to(fixture.root): path.read_bytes()
+        for path in fixture.root.rglob("*")
+        if path.is_file()
+    }
+    original_publish = tool._rename_noreplace
+    swapped = False
+
+    def swap_temporary_name_then_publish(
+        parent_descriptor: int,
+        source: str,
+        destination: str,
+    ) -> None:
+        nonlocal swapped
+        if not swapped:
+            temporary = fixture.output.parent / source
+            temporary.unlink()
+            os.link(fixture.candidate_lock, temporary)
+            swapped = True
+        original_publish(parent_descriptor, source, destination)
+
+    monkeypatch.setattr(
+        tool,
+        "_rename_noreplace",
+        swap_temporary_name_then_publish,
+    )
+
+    with pytest.raises(tool.EvidenceError, match="publication identity"):
+        _prepare(fixture)
+
+    assert swapped
+    for relative, content in original_files.items():
+        assert (fixture.root / relative).read_bytes() == content
+    substituted_names = [
+        fixture.output,
+        *fixture.output.parent.glob(
+            f".{fixture.output.name}.tmp-*"
+        ),
+        *fixture.output.parent.glob(
+            ".certification-abandoned-*"
+        ),
+    ]
+    substituted_names = [
+        path for path in substituted_names if path.exists()
+    ]
+    assert substituted_names
+    assert all(
+        path.is_file() and path.samefile(fixture.candidate_lock)
+        for path in substituted_names
+    )
+
+
+def test_rollback_does_not_unlink_renamed_protected_input(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = evidence_fixture
+    protected = (
+        fixture.root / "benchmark/workloads/cache-on-hit.yaml"
+    )
+    protected_content = protected.read_bytes()
+    original_publish = tool._rename_noreplace
+    swapped = False
+
+    def rename_protected_then_publish(
+        parent_descriptor: int,
+        source: str,
+        destination: str,
+    ) -> None:
+        nonlocal swapped
+        if not swapped:
+            temporary = fixture.output.parent / source
+            temporary.unlink()
+            protected.rename(temporary)
+            swapped = True
+        original_publish(parent_descriptor, source, destination)
+
+    monkeypatch.setattr(
+        tool,
+        "_rename_noreplace",
+        rename_protected_then_publish,
+    )
+
+    with pytest.raises(tool.EvidenceError, match="publication identity"):
+        _prepare(fixture)
+
+    assert swapped
+    surviving_names = [
+        fixture.output,
+        *fixture.output.parent.glob(
+            f".{fixture.output.name}.tmp-*"
+        ),
+        *fixture.output.parent.glob(
+            ".certification-abandoned-*"
+        ),
+    ]
+    assert any(
+        path.is_file() and path.read_bytes() == protected_content
+        for path in surviving_names
+    )
+
+
+def test_success_never_unlinks_temporary_name_by_path(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = evidence_fixture
+    protected = (
+        fixture.root / "benchmark/workloads/cache-on-hit.yaml"
+    )
+    protected_content = protected.read_bytes()
+    original_unlink = os.unlink
+    intercepted = False
+
+    def substitute_before_unlink(
+        path: str | os.PathLike[str],
+        *,
+        dir_fd: int | None = None,
+    ) -> None:
+        nonlocal intercepted
+        path_text = os.fspath(path)
+        if (
+            not intercepted
+            and path_text.startswith(f".{fixture.output.name}.tmp-")
+        ):
+            assert dir_fd is not None
+            original_unlink(path_text, dir_fd=dir_fd)
+            protected.rename(fixture.output.parent / path_text)
+            intercepted = True
+        original_unlink(path_text, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "unlink", substitute_before_unlink)
+
+    _prepare(fixture)
+
+    assert intercepted is False
+    assert protected.read_bytes() == protected_content
+
+
+def test_failure_never_unlinks_temporary_name_by_path(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = evidence_fixture
+    protected = (
+        fixture.root / "benchmark/workloads/cache-on-hit.yaml"
+    )
+    protected_content = protected.read_bytes()
+    original_unlink = os.unlink
+    intercepted = False
+
+    def substitute_before_unlink(
+        path: str | os.PathLike[str],
+        *,
+        dir_fd: int | None = None,
+    ) -> None:
+        nonlocal intercepted
+        path_text = os.fspath(path)
+        if (
+            not intercepted
+            and path_text.startswith(f".{fixture.output.name}.tmp-")
+        ):
+            assert dir_fd is not None
+            original_unlink(path_text, dir_fd=dir_fd)
+            protected.rename(fixture.output.parent / path_text)
+            intercepted = True
+        original_unlink(path_text, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "unlink", substitute_before_unlink)
+
+    def fail_fsync(_descriptor: int) -> None:
+        raise OSError("injected fsync failure")
+
+    monkeypatch.setattr(os, "fsync", fail_fsync)
+
+    with pytest.raises(tool.EvidenceError, match="unable to write output"):
+        _prepare(fixture)
+
+    assert intercepted is False
+    assert protected.read_bytes() == protected_content
+
+
 @pytest.mark.parametrize("failure_call", (1, 2))
 def test_fsync_failure_leaves_no_output_or_temporary_file(
     evidence_fixture: EvidenceFixture,
