@@ -25,6 +25,8 @@ from qwen36_repro.certification_io import (
     RootedRepository,
     atomic_write_json,
     canonical_json_bytes,
+    close_descriptor,
+    managed_descriptor,
     rename_noreplace,
     require_exclusive_publish_capability,
     verify_published_output,
@@ -156,7 +158,7 @@ def _existing_path(
         relative = repository.relative(value, label)
         if directory:
             _, descriptor, _ = repository.open_directory(relative, label)
-            os.close(descriptor)
+            close_descriptor(descriptor)
         else:
             snapshot = repository.read_snapshot(
                 relative,
@@ -419,11 +421,9 @@ def _run_artifacts(
         run_relative, run_descriptor, run_identity = (
             repository.open_directory(run_dir, f"{profile} run")
         )
+        close_descriptor(run_descriptor)
     except CertificationIOError as error:
         raise EvidenceError(str(error)) from error
-    finally:
-        if "run_descriptor" in locals():
-            os.close(run_descriptor)
     resolved_run = root.joinpath(*run_relative.parts)
     artifact_paths = {
         name: resolved_run / name for name in RUN_FILES
@@ -615,19 +615,18 @@ def _revalidate_directories(
                 relative,
                 "protected input directory",
             )
+            with managed_descriptor(descriptor):
+                if identity != expected_identity:
+                    raise EvidenceError(
+                        "protected input directory changed "
+                        "during validation"
+                    )
         except CertificationIOError as error:
             raise EvidenceError(str(error)) from error
-        finally:
-            if descriptor is not None:
-                os.close(descriptor)
-        if identity != expected_identity:
-            raise EvidenceError(
-                "protected input directory changed during validation"
-            )
 
 
 def _close_fd(descriptor: int) -> None:
-    os.close(descriptor)
+    close_descriptor(descriptor)
 
 
 def _revalidate_output_parent(target: OutputTarget) -> None:
@@ -641,13 +640,14 @@ def _revalidate_output_parent(target: OutputTarget) -> None:
         raise EvidenceError(
             "output parent changed during validation"
         ) from error
-    finally:
-        if descriptor is not None:
-            os.close(descriptor)
-    if identity != target.parent_identity:
-        raise EvidenceError(
-            "output parent changed during validation"
-        )
+    try:
+        with managed_descriptor(descriptor):
+            if identity != target.parent_identity:
+                raise EvidenceError(
+                    "output parent changed during validation"
+                )
+    except CertificationIOError as error:
+        raise EvidenceError(str(error)) from error
 
 
 _rename_noreplace = rename_noreplace
@@ -855,7 +855,10 @@ def prepare_evidence(
             except CertificationIOError as error:
                 raise EvidenceError(str(error)) from error
             else:
-                os.close(candidate_directory_fd)
+                try:
+                    close_descriptor(candidate_directory_fd)
+                except CertificationIOError as error:
+                    raise EvidenceError(str(error)) from error
             protected_directories[candidate_directory] = (
                 candidate_directory_identity
             )
@@ -873,20 +876,19 @@ def prepare_evidence(
                     directory,
                     "protected input directory",
                 )
+                with managed_descriptor(descriptor):
+                    if identity == output_parent_identity:
+                        raise EvidenceError(
+                            "output must not be inside a protected "
+                            "input directory"
+                        )
+                    if identity != expected_identity:
+                        raise EvidenceError(
+                            "protected input directory changed "
+                            "during validation"
+                        )
             except CertificationIOError as error:
                 raise EvidenceError(str(error)) from error
-            finally:
-                if "descriptor" in locals():
-                    os.close(descriptor)
-                    del descriptor
-            if identity == output_parent_identity:
-                raise EvidenceError(
-                    "output must not be inside a protected input directory"
-                )
-            if identity != expected_identity:
-                raise EvidenceError(
-                    "protected input directory changed during validation"
-                )
 
         cache_on = runs["cache-on"]
         cache_off = runs["cache-off"]
@@ -948,15 +950,9 @@ def prepare_evidence(
         return document
     finally:
         if output_target is not None:
-            try:
-                output_target.close()
-            except OSError:
-                pass
+            output_target.close(suppress_errors=True)
         _ACTIVE_REPOSITORY.reset(token)
-        try:
-            repository.close()
-        except OSError:
-            pass
+        repository.close(suppress_errors=True)
 
 
 def _parser() -> argparse.ArgumentParser:

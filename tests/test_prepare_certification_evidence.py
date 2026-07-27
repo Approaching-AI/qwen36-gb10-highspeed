@@ -1912,6 +1912,437 @@ def test_close_then_raise_still_rolls_back_published_output(
     assert _output_artifacts(evidence_fixture) == []
 
 
+@pytest.mark.parametrize(
+    ("site", "label", "occurrence"),
+    (
+        ("run-directory", "cache-on run", 1),
+        (
+            "candidate-directory",
+            "protected input directory",
+            1,
+        ),
+        (
+            "protected-directory-check",
+            "protected input directory",
+            2,
+        ),
+        (
+            "directory-revalidation",
+            "protected input directory",
+            4,
+        ),
+        ("output-parent-revalidation", "output parent", 1),
+    ),
+)
+def test_validation_descriptor_close_failure_is_controlled(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    site: str,
+    label: str,
+    occurrence: int,
+) -> None:
+    fixture = evidence_fixture
+    original_files = {
+        path.relative_to(fixture.root): path.read_bytes()
+        for path in fixture.root.rglob("*")
+        if path.is_file()
+    }
+    original_open_directory = (
+        certification_io.RootedRepository.open_directory
+    )
+    original_close = os.close
+    calls = 0
+    target_descriptor: int | None = None
+    failed = False
+
+    def capture_descriptor(
+        repository: certification_io.RootedRepository,
+        value: Path,
+        opened_label: str,
+    ):
+        nonlocal calls, target_descriptor
+        result = original_open_directory(
+            repository,
+            value,
+            opened_label,
+        )
+        if opened_label == label:
+            calls += 1
+            if calls == occurrence:
+                target_descriptor = result[1]
+        return result
+
+    def close_then_fail(descriptor: int) -> None:
+        nonlocal failed
+        original_close(descriptor)
+        if descriptor == target_descriptor and not failed:
+            failed = True
+            raise OSError(
+                f"injected {site} descriptor close failure"
+            )
+
+    monkeypatch.setattr(
+        certification_io.RootedRepository,
+        "open_directory",
+        capture_descriptor,
+    )
+    monkeypatch.setattr(os, "close", close_then_fail)
+
+    with pytest.raises(
+        tool.EvidenceError,
+        match="unable to close certification descriptor",
+    ):
+        _prepare(fixture)
+
+    assert target_descriptor is not None
+    assert failed
+    assert _output_artifacts(fixture) == []
+    for relative, content in original_files.items():
+        assert (fixture.root / relative).read_bytes() == content
+
+
+def test_candidate_snapshot_descriptor_close_failure_is_controlled(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = evidence_fixture
+    original_open = os.open
+    original_close = os.close
+    candidate_descriptor: int | None = None
+    failed = False
+
+    def capture_candidate(
+        path: str | os.PathLike[str],
+        *args: object,
+        **kwargs: object,
+    ) -> int:
+        nonlocal candidate_descriptor
+        descriptor = original_open(path, *args, **kwargs)
+        if (
+            candidate_descriptor is None
+            and os.fspath(path) == fixture.candidate_lock.name
+        ):
+            candidate_descriptor = descriptor
+        return descriptor
+
+    def close_then_fail(descriptor: int) -> None:
+        nonlocal failed
+        original_close(descriptor)
+        if descriptor == candidate_descriptor and not failed:
+            failed = True
+            raise OSError(
+                "injected candidate snapshot close failure"
+            )
+
+    monkeypatch.setattr(os, "open", capture_candidate)
+    monkeypatch.setattr(os, "close", close_then_fail)
+
+    with pytest.raises(
+        tool.EvidenceError,
+        match="unable to close certification descriptor",
+    ):
+        _prepare(fixture)
+
+    assert candidate_descriptor is not None
+    assert failed
+    assert _output_artifacts(fixture) == []
+
+
+@pytest.mark.parametrize(
+    ("label", "occurrence", "primary_message"),
+    (
+        (
+            "protected input directory",
+            2,
+            "protected input directory changed",
+        ),
+        (
+            "protected input directory",
+            4,
+            "protected input directory changed",
+        ),
+        ("output parent", 1, "output parent changed"),
+    ),
+)
+def test_directory_close_failure_does_not_mask_primary_validation_error(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    label: str,
+    occurrence: int,
+    primary_message: str,
+) -> None:
+    original_open_directory = (
+        certification_io.RootedRepository.open_directory
+    )
+    original_close = os.close
+    calls = 0
+    target_descriptor: int | None = None
+    failed = False
+
+    def replace_identity(
+        repository: certification_io.RootedRepository,
+        value: Path,
+        opened_label: str,
+    ):
+        nonlocal calls, target_descriptor
+        relative, descriptor, identity = original_open_directory(
+            repository,
+            value,
+            opened_label,
+        )
+        if opened_label == label:
+            calls += 1
+            if calls == occurrence:
+                target_descriptor = descriptor
+                identity = (identity[0], identity[1] + 1)
+        return relative, descriptor, identity
+
+    def close_then_fail(descriptor: int) -> None:
+        nonlocal failed
+        original_close(descriptor)
+        if descriptor == target_descriptor and not failed:
+            failed = True
+            raise OSError(
+                "injected cleanup failure during primary validation"
+            )
+
+    monkeypatch.setattr(
+        certification_io.RootedRepository,
+        "open_directory",
+        replace_identity,
+    )
+    monkeypatch.setattr(os, "close", close_then_fail)
+
+    with pytest.raises(tool.EvidenceError, match=primary_message):
+        _prepare(evidence_fixture)
+
+    assert target_descriptor is not None
+    assert failed
+    assert _output_artifacts(evidence_fixture) == []
+
+
+@pytest.mark.parametrize("resource", ("output-parent", "repository-root"))
+def test_primary_validation_error_survives_cleanup_close_failure(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    resource: str,
+) -> None:
+    original_close = os.close
+    target_descriptor: int | None = None
+    failed = False
+    if resource == "output-parent":
+        original_output_target = (
+            certification_io.RootedRepository.output_target
+        )
+
+        def capture_output_target(
+            repository: certification_io.RootedRepository,
+            value: Path,
+        ):
+            nonlocal target_descriptor
+            result = original_output_target(repository, value)
+            target_descriptor = result.parent_descriptor
+            return result
+
+        monkeypatch.setattr(
+            certification_io.RootedRepository,
+            "output_target",
+            capture_output_target,
+        )
+    else:
+        original_init = certification_io.RootedRepository.__init__
+
+        def capture_root(
+            repository: certification_io.RootedRepository,
+            root: Path,
+        ) -> None:
+            nonlocal target_descriptor
+            original_init(repository, root)
+            target_descriptor = repository.descriptor
+
+        monkeypatch.setattr(
+            certification_io.RootedRepository,
+            "__init__",
+            capture_root,
+        )
+
+    def close_then_fail(descriptor: int) -> None:
+        nonlocal failed
+        original_close(descriptor)
+        if descriptor == target_descriptor and not failed:
+            failed = True
+            raise OSError(
+                f"injected {resource} cleanup close failure"
+            )
+
+    monkeypatch.setattr(os, "close", close_then_fail)
+
+    with pytest.raises(tool.EvidenceError, match="machine_id is invalid"):
+        _prepare(evidence_fixture, machine_id="invalid machine id")
+
+    assert target_descriptor is not None
+    assert failed
+    assert _output_artifacts(evidence_fixture) == []
+
+
+def test_cli_validation_close_failure_is_path_safe(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fixture = evidence_fixture
+    original_open_directory = (
+        certification_io.RootedRepository.open_directory
+    )
+    original_close = os.close
+    target_descriptor: int | None = None
+    failed = False
+
+    def capture_run_descriptor(
+        repository: certification_io.RootedRepository,
+        value: Path,
+        label: str,
+    ):
+        nonlocal target_descriptor
+        result = original_open_directory(repository, value, label)
+        if label == "cache-on run":
+            target_descriptor = result[1]
+        return result
+
+    def close_then_fail(descriptor: int) -> None:
+        nonlocal failed
+        original_close(descriptor)
+        if descriptor == target_descriptor and not failed:
+            failed = True
+            raise OSError("injected CLI descriptor close failure")
+
+    monkeypatch.setattr(
+        certification_io.RootedRepository,
+        "open_directory",
+        capture_run_descriptor,
+    )
+    monkeypatch.setattr(os, "close", close_then_fail)
+
+    with pytest.raises(SystemExit) as raised:
+        tool.main(
+            [
+                "--repository-root",
+                str(fixture.root),
+                "--candidate-lock",
+                str(fixture.candidate_lock),
+                "--machine-id",
+                "test15",
+                "--cache-on-run",
+                str(fixture.cache_on_run),
+                "--cache-off-run",
+                str(fixture.cache_off_run),
+                "--independent-physical-machine-attested",
+                "--output",
+                str(fixture.output),
+            ]
+        )
+
+    captured = capsys.readouterr()
+    assert raised.value.code == 2
+    assert failed
+    assert "traceback" not in captured.err.lower()
+    assert str(fixture.root) not in captured.err
+    assert _output_artifacts(fixture) == []
+
+
+def test_successful_publication_ignores_repository_close_failure(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original_init = certification_io.RootedRepository.__init__
+    original_close = os.close
+    root_descriptor: int | None = None
+    failed = False
+
+    def capture_root(
+        repository: certification_io.RootedRepository,
+        root: Path,
+    ) -> None:
+        nonlocal root_descriptor
+        original_init(repository, root)
+        root_descriptor = repository.descriptor
+
+    def close_then_fail(descriptor: int) -> None:
+        nonlocal failed
+        original_close(descriptor)
+        if descriptor == root_descriptor and not failed:
+            failed = True
+            raise OSError("injected post-publication root close failure")
+
+    monkeypatch.setattr(
+        certification_io.RootedRepository,
+        "__init__",
+        capture_root,
+    )
+    monkeypatch.setattr(os, "close", close_then_fail)
+
+    result = _prepare(evidence_fixture)
+
+    assert failed
+    assert _read_json(evidence_fixture.output) == result
+
+
+def test_successful_publication_ignores_final_rollback_fd_close_failure(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original_verify = tool._verify_published_output
+    original_dup = os.dup
+    original_fsync = os.fsync
+    original_close = os.close
+    publication_verified = False
+    final_fsync_complete = False
+    rollback_descriptor: int | None = None
+    failed = False
+
+    def verify_then_arm(*args: object, **kwargs: object) -> None:
+        nonlocal publication_verified
+        original_verify(*args, **kwargs)
+        publication_verified = True
+
+    def capture_rollback(descriptor: int) -> int:
+        nonlocal rollback_descriptor
+        duplicated = original_dup(descriptor)
+        if final_fsync_complete:
+            rollback_descriptor = duplicated
+        return duplicated
+
+    def capture_final_fsync(descriptor: int) -> None:
+        nonlocal final_fsync_complete
+        original_fsync(descriptor)
+        if publication_verified:
+            final_fsync_complete = True
+
+    def close_then_fail(descriptor: int) -> None:
+        nonlocal failed
+        original_close(descriptor)
+        if descriptor == rollback_descriptor and not failed:
+            failed = True
+            raise OSError(
+                "injected final rollback descriptor close failure"
+            )
+
+    monkeypatch.setattr(
+        tool,
+        "_verify_published_output",
+        verify_then_arm,
+    )
+    monkeypatch.setattr(os, "dup", capture_rollback)
+    monkeypatch.setattr(os, "fsync", capture_final_fsync)
+    monkeypatch.setattr(os, "close", close_then_fail)
+
+    result = _prepare(evidence_fixture)
+
+    assert rollback_descriptor is not None
+    assert failed
+    assert _read_json(evidence_fixture.output) == result
+
+
 def test_cli_parse_error_does_not_leak_artifact_contents(
     evidence_fixture: EvidenceFixture,
     capsys: pytest.CaptureFixture[str],

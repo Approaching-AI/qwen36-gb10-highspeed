@@ -164,6 +164,50 @@ def test_directory_setup_closes_descriptor_when_inspection_fails(
         repository.close()
 
 
+def test_close_descriptor_failure_is_typed_and_path_free(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "descriptor.txt"
+    path.write_text("value\n", encoding="utf-8")
+    descriptor = os.open(path, os.O_RDONLY)
+    original_close = os.close
+
+    def close_then_fail(value: int) -> None:
+        original_close(value)
+        raise OSError("injected close failure with private path")
+
+    monkeypatch.setattr(os, "close", close_then_fail)
+
+    with pytest.raises(
+        CertificationIOError,
+        match="unable to close certification descriptor",
+    ) as raised:
+        certification_io.close_descriptor(descriptor)
+
+    assert str(tmp_path) not in str(raised.value)
+
+
+def test_managed_descriptor_preserves_primary_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "descriptor.txt"
+    path.write_text("value\n", encoding="utf-8")
+    descriptor = os.open(path, os.O_RDONLY)
+    original_close = os.close
+
+    def close_then_fail(value: int) -> None:
+        original_close(value)
+        raise OSError("injected close failure")
+
+    monkeypatch.setattr(os, "close", close_then_fail)
+
+    with pytest.raises(CertificationIOError, match="primary validation"):
+        with certification_io.managed_descriptor(descriptor):
+            raise CertificationIOError("primary validation failure")
+
+
 def test_output_parent_descriptor_remains_anchored_after_rename(
     tmp_path: Path,
 ) -> None:
@@ -340,6 +384,168 @@ def test_preflight_cleanup_never_unlinks_substituted_file(
         assert (root / ".attacker-stash").exists()
     finally:
         repository.close()
+
+
+def test_preflight_retained_close_failure_leaves_no_probe_entry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    repository = RootedRepository(root)
+    original_open = os.open
+    original_close = os.close
+    capability_descriptors: list[int] = []
+    failed = False
+
+    def capture_capability_open(
+        path: str | os.PathLike[str],
+        *args: object,
+        **kwargs: object,
+    ) -> int:
+        descriptor = original_open(path, *args, **kwargs)
+        if os.fspath(path).startswith(".certification-capability-"):
+            capability_descriptors.append(descriptor)
+        return descriptor
+
+    def close_then_fail(descriptor: int) -> None:
+        nonlocal failed
+        original_close(descriptor)
+        if (
+            capability_descriptors
+            and descriptor == capability_descriptors[0]
+            and not failed
+        ):
+            failed = True
+            raise OSError(
+                "injected capability retained close failure"
+            )
+
+    monkeypatch.setattr(os, "open", capture_capability_open)
+    monkeypatch.setattr(os, "close", close_then_fail)
+
+    try:
+        with pytest.raises(CertificationIOError):
+            require_exclusive_publish_capability(
+                repository.descriptor
+            )
+        assert failed
+        assert not list(root.glob(".certification-capability-*"))
+    finally:
+        repository.close(suppress_errors=True)
+
+
+def test_preflight_close_failure_does_not_mask_unsupported_primary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    repository = RootedRepository(root)
+    original_open = os.open
+    original_close = os.close
+    probe_descriptor: int | None = None
+    failed = False
+
+    def capture_probe(
+        path: str | os.PathLike[str],
+        *args: object,
+        **kwargs: object,
+    ) -> int:
+        nonlocal probe_descriptor
+        descriptor = original_open(path, *args, **kwargs)
+        if os.fspath(path).startswith(
+            ".certification-capability-source-"
+        ):
+            probe_descriptor = descriptor
+        return descriptor
+
+    def close_then_fail(descriptor: int) -> None:
+        nonlocal failed
+        original_close(descriptor)
+        if descriptor == probe_descriptor and not failed:
+            failed = True
+            raise OSError("injected retained close failure")
+
+    monkeypatch.setattr(
+        certification_io,
+        "_native_rename_noreplace",
+        lambda *_args: errno.EINVAL,
+    )
+    monkeypatch.setattr(os, "open", capture_probe)
+    monkeypatch.setattr(os, "close", close_then_fail)
+
+    try:
+        with pytest.raises(ExclusivePublishUnavailable):
+            require_exclusive_publish_capability(
+                repository.descriptor
+            )
+        assert failed
+        assert not list(root.glob(".certification-capability-*"))
+    finally:
+        repository.close(suppress_errors=True)
+
+
+def test_snapshot_primary_change_error_survives_close_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    evidence = root / "evidence.json"
+    evidence.write_text("{}\n", encoding="utf-8")
+    repository = RootedRepository(root)
+    original_open = os.open
+    original_read = os.read
+    original_close = os.close
+    target_descriptor: int | None = None
+    mutated = False
+    failed = False
+
+    def capture_evidence_open(
+        path: str | os.PathLike[str],
+        *args: object,
+        **kwargs: object,
+    ) -> int:
+        nonlocal target_descriptor
+        descriptor = original_open(path, *args, **kwargs)
+        if os.fspath(path) == evidence.name:
+            target_descriptor = descriptor
+        return descriptor
+
+    def mutate_after_read(descriptor: int, size: int) -> bytes:
+        nonlocal mutated
+        chunk = original_read(descriptor, size)
+        if descriptor == target_descriptor and not mutated:
+            evidence.write_bytes(evidence.read_bytes() + b" ")
+            mutated = True
+        return chunk
+
+    def close_then_fail(descriptor: int) -> None:
+        nonlocal failed
+        original_close(descriptor)
+        if descriptor == target_descriptor and not failed:
+            failed = True
+            raise OSError("injected snapshot close failure")
+
+    monkeypatch.setattr(os, "open", capture_evidence_open)
+    monkeypatch.setattr(os, "read", mutate_after_read)
+    monkeypatch.setattr(os, "close", close_then_fail)
+
+    try:
+        with pytest.raises(
+            CertificationIOError,
+            match="changed while it was read",
+        ):
+            repository.read_snapshot(
+                evidence,
+                "evidence",
+                1024,
+            )
+        assert mutated
+        assert failed
+    finally:
+        repository.close(suppress_errors=True)
 
 
 def test_exclusive_publication_has_typed_existing_destination(

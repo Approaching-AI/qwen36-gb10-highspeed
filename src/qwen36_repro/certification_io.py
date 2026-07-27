@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+from contextlib import contextmanager
 from dataclasses import dataclass
 import errno
 from hashlib import sha256
@@ -11,7 +12,7 @@ import re
 import secrets
 import stat
 import sys
-from typing import Callable
+from typing import Callable, Iterator
 
 
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -27,6 +28,66 @@ class ExclusivePublishUnavailable(CertificationIOError):
 
 class DestinationExists(CertificationIOError):
     pass
+
+
+def close_descriptor(
+    descriptor: int,
+    *,
+    suppress_errors: bool = False,
+) -> bool:
+    """Close an owned fd with one path-free, typed failure policy."""
+    try:
+        os.close(descriptor)
+    except OSError as error:
+        if suppress_errors:
+            return False
+        raise CertificationIOError(
+            "unable to close certification descriptor"
+        ) from error
+    return True
+
+
+def close_descriptors(
+    *descriptors: int | None,
+    suppress_errors: bool = False,
+) -> bool:
+    """Close several owned fds while preserving the first typed failure."""
+    first_error: CertificationIOError | None = None
+    all_closed = True
+    for descriptor in descriptors:
+        if descriptor is None:
+            continue
+        try:
+            closed = close_descriptor(
+                descriptor,
+                suppress_errors=suppress_errors,
+            )
+        except CertificationIOError as error:
+            all_closed = False
+            first_error = first_error or error
+        else:
+            all_closed = all_closed and closed
+    if first_error is not None:
+        raise first_error
+    return all_closed
+
+
+@contextmanager
+def managed_descriptor(
+    descriptor: int,
+) -> Iterator[int]:
+    """Close an fd without allowing cleanup to mask a primary error."""
+    primary_error = False
+    try:
+        yield descriptor
+    except BaseException:
+        primary_error = True
+        raise
+    finally:
+        close_descriptor(
+            descriptor,
+            suppress_errors=primary_error,
+        )
 
 
 @dataclass(frozen=True)
@@ -54,11 +115,15 @@ class OutputTarget:
     is_symlink: bool
     symlink_target_exists: bool
 
-    def close(self) -> None:
+    def close(self, *, suppress_errors: bool = False) -> bool:
         if self.parent_descriptor >= 0:
             descriptor = self.parent_descriptor
             self.parent_descriptor = -1
-            os.close(descriptor)
+            return close_descriptor(
+                descriptor,
+                suppress_errors=suppress_errors,
+            )
+        return True
 
 
 def _identity(status: os.stat_result) -> tuple[int, int]:
@@ -82,15 +147,12 @@ class RootedRepository:
             status = os.fstat(descriptor)
         except (OSError, RuntimeError) as error:
             if descriptor is not None:
-                try:
-                    os.close(descriptor)
-                except OSError:
-                    pass
+                close_descriptor(descriptor, suppress_errors=True)
             raise CertificationIOError(
                 "repository root must exist"
             ) from error
         if not stat.S_ISDIR(status.st_mode):
-            os.close(descriptor)
+            close_descriptor(descriptor, suppress_errors=True)
             raise CertificationIOError(
                 "repository root must be a directory"
             )
@@ -99,11 +161,15 @@ class RootedRepository:
         self.descriptor = descriptor
         self.identity = _identity(status)
 
-    def close(self) -> None:
+    def close(self, *, suppress_errors: bool = False) -> bool:
         if self.descriptor >= 0:
             descriptor = self.descriptor
             self.descriptor = -1
-            os.close(descriptor)
+            return close_descriptor(
+                descriptor,
+                suppress_errors=suppress_errors,
+            )
+        return True
 
     def relative(
         self,
@@ -159,15 +225,13 @@ class RootedRepository:
                     dir_fd=current,
                 )
                 try:
-                    os.close(current)
-                except OSError as error:
-                    try:
-                        os.close(following)
-                    except OSError:
-                        pass
-                    raise CertificationIOError(
-                        "unable to close repository directory"
-                    ) from error
+                    close_descriptor(current)
+                except CertificationIOError:
+                    close_descriptor(
+                        following,
+                        suppress_errors=True,
+                    )
+                    raise
                 current = following
             status = os.fstat(current)
             if not stat.S_ISDIR(status.st_mode):
@@ -176,16 +240,10 @@ class RootedRepository:
                 )
             return current
         except CertificationIOError:
-            try:
-                os.close(current)
-            except OSError:
-                pass
+            close_descriptor(current, suppress_errors=True)
             raise
         except OSError as error:
-            try:
-                os.close(current)
-            except OSError:
-                pass
+            close_descriptor(current, suppress_errors=True)
             raise CertificationIOError(
                 f"{label} must exist inside repository root"
             ) from error
@@ -208,10 +266,7 @@ class RootedRepository:
         try:
             identity = _identity(os.fstat(descriptor))
         except OSError as error:
-            try:
-                os.close(descriptor)
-            except OSError:
-                pass
+            close_descriptor(descriptor, suppress_errors=True)
             raise CertificationIOError(
                 f"unable to inspect {label}"
             ) from error
@@ -257,6 +312,26 @@ class RootedRepository:
                 remaining -= len(chunk)
             data = b"".join(chunks)
             after = os.fstat(descriptor)
+            before_state = (
+                before.st_dev,
+                before.st_ino,
+                before.st_size,
+                before.st_mtime_ns,
+            )
+            after_state = (
+                after.st_dev,
+                after.st_ino,
+                after.st_size,
+                after.st_mtime_ns,
+            )
+            if (
+                before_state != after_state
+                or len(data) != after.st_size
+                or len(data) > max_bytes
+            ):
+                raise CertificationIOError(
+                    f"{label} changed while it was read"
+                )
         except CertificationIOError:
             raise
         except OSError as error:
@@ -264,35 +339,10 @@ class RootedRepository:
                 f"unable to read {label}"
             ) from error
         finally:
-            if descriptor is not None:
-                try:
-                    os.close(descriptor)
-                except OSError:
-                    pass
-            if parent_descriptor is not None:
-                try:
-                    os.close(parent_descriptor)
-                except OSError:
-                    pass
-        before_state = (
-            before.st_dev,
-            before.st_ino,
-            before.st_size,
-            before.st_mtime_ns,
-        )
-        after_state = (
-            after.st_dev,
-            after.st_ino,
-            after.st_size,
-            after.st_mtime_ns,
-        )
-        if (
-            before_state != after_state
-            or len(data) != after.st_size
-            or len(data) > max_bytes
-        ):
-            raise CertificationIOError(
-                f"{label} changed while it was read"
+            close_descriptors(
+                descriptor,
+                parent_descriptor,
+                suppress_errors=sys.exception() is not None,
             )
         return FileSnapshot(
             path=self.root.joinpath(*relative.parts),
@@ -350,10 +400,10 @@ class RootedRepository:
             raise
         except OSError as error:
             if parent_descriptor is not None:
-                try:
-                    os.close(parent_descriptor)
-                except OSError:
-                    pass
+                close_descriptor(
+                    parent_descriptor,
+                    suppress_errors=True,
+                )
             raise CertificationIOError(
                 "output parent must exist inside repository root"
             ) from error
@@ -431,7 +481,8 @@ def require_exclusive_publish_capability(
     probe_descriptor: int | None = None
     probe_identity: tuple[int, int] | None = None
     error_number: int | None = None
-    cleanup_failed = False
+    entry_cleanup_failed = False
+    close_failed = False
     try:
         probe_descriptor = os.open(
             source_name,
@@ -467,16 +518,16 @@ def require_exclusive_publish_capability(
         if probe_identity is not None:
             for name in (source_name, destination_name):
                 removed_owned_probe = (
-                    _remove_owned_output(
+                    _remove_owned_output_with_descriptor(
                         parent_descriptor,
+                        probe_descriptor,
                         name,
-                        probe_identity,
                         set(),
                     )
                     or removed_owned_probe
                 )
             if not removed_owned_probe:
-                cleanup_failed = True
+                entry_cleanup_failed = True
         for name in (source_name, destination_name):
             try:
                 os.stat(
@@ -487,18 +538,23 @@ def require_exclusive_publish_capability(
             except FileNotFoundError:
                 pass
             except OSError:
-                cleanup_failed = True
+                entry_cleanup_failed = True
             else:
-                cleanup_failed = True
+                entry_cleanup_failed = True
         if probe_descriptor is not None:
-            try:
-                os.close(probe_descriptor)
-            except OSError:
-                cleanup_failed = True
-    if cleanup_failed:
+            if not close_descriptor(
+                probe_descriptor,
+                suppress_errors=True,
+            ):
+                close_failed = True
+    if entry_cleanup_failed:
         raise CertificationIOError(
             "unable to clean exclusive publication preflight; "
             "entry quarantined"
+        )
+    if close_failed and error_number == 0:
+        raise CertificationIOError(
+            "unable to close certification descriptor"
         )
     if error_number == 0:
         return
@@ -640,26 +696,29 @@ def verify_published_output(
             chunks.append(chunk)
         published_content = b"".join(chunks)
         final_opened_status = os.fstat(destination_descriptor)
+        final_destination_status = os.stat(
+            target_name,
+            dir_fd=parent_descriptor,
+            follow_symlinks=False,
+        )
+        if (
+            _identity(final_opened_status) != temporary_identity
+            or final_opened_status.st_nlink != 1
+            or final_opened_status.st_size != len(content)
+            or not stat.S_ISREG(final_destination_status.st_mode)
+            or _identity(final_destination_status) != temporary_identity
+            or final_destination_status.st_nlink != 1
+            or published_content != content
+        ):
+            raise CertificationIOError(
+                "published output verification failed"
+            )
     finally:
         if destination_descriptor is not None:
-            os.close(destination_descriptor)
-    final_destination_status = os.stat(
-        target_name,
-        dir_fd=parent_descriptor,
-        follow_symlinks=False,
-    )
-    if (
-        _identity(final_opened_status) != temporary_identity
-        or final_opened_status.st_nlink != 1
-        or final_opened_status.st_size != len(content)
-        or not stat.S_ISREG(final_destination_status.st_mode)
-        or _identity(final_destination_status) != temporary_identity
-        or final_destination_status.st_nlink != 1
-        or published_content != content
-    ):
-        raise CertificationIOError(
-            "published output verification failed"
-        )
+            close_descriptor(
+                destination_descriptor,
+                suppress_errors=sys.exception() is not None,
+            )
 
 
 def _isolate_name(
@@ -714,7 +773,11 @@ def _remove_owned_output(
             or opened.st_nlink != 1
         ):
             return False
-        os.close(descriptor)
+        if not close_descriptor(
+            descriptor,
+            suppress_errors=True,
+        ):
+            return False
         descriptor = None
         unlink_relative(parent_descriptor, isolated_name)
         return True
@@ -722,10 +785,42 @@ def _remove_owned_output(
         return False
     finally:
         if descriptor is not None:
-            try:
-                os.close(descriptor)
-            except OSError:
-                pass
+            close_descriptor(descriptor, suppress_errors=True)
+
+
+def _remove_owned_output_with_descriptor(
+    parent_descriptor: int,
+    owned_descriptor: int | None,
+    name: str,
+    protected_identities: set[tuple[int, int]],
+) -> bool:
+    """Remove an owned name while its original fd remains retained."""
+    if owned_descriptor is None:
+        return False
+    try:
+        descriptor_status = os.fstat(owned_descriptor)
+        name_status = os.stat(
+            name,
+            dir_fd=parent_descriptor,
+            follow_symlinks=False,
+        )
+    except OSError:
+        return False
+    identity = _identity(descriptor_status)
+    if (
+        not stat.S_ISREG(descriptor_status.st_mode)
+        or not stat.S_ISREG(name_status.st_mode)
+        or _identity(name_status) != identity
+        or descriptor_status.st_nlink != 1
+        or name_status.st_nlink != 1
+        or identity in protected_identities
+    ):
+        return False
+    try:
+        unlink_relative(parent_descriptor, name)
+    except OSError:
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -840,7 +935,10 @@ def atomic_write_json(
         temporary_descriptor = None
         hooks.close_fd(parent_descriptor)
         parent_descriptor = -1
-        os.close(rollback_parent_descriptor)
+        close_descriptor(
+            rollback_parent_descriptor,
+            suppress_errors=True,
+        )
         rollback_parent_descriptor = None
     except Exception as error:
         cleanup_parent = (
@@ -890,10 +988,7 @@ def atomic_write_json(
             rollback_parent_descriptor,
         ):
             if descriptor is not None:
-                try:
-                    os.close(descriptor)
-                except OSError:
-                    pass
+                close_descriptor(descriptor, suppress_errors=True)
         if isolated_names:
             message = (
                 str(error)
