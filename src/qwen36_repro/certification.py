@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from hashlib import sha256
+import json
+import re
+from typing import Any
+
+
+class CertificationValidationError(ValueError):
+    pass
+
+
+def validate_certification_host(
+    host: Mapping[str, Any],
+    hardware: Mapping[str, Any],
+    fingerprint: str,
+    device_identity_commitment: str,
+) -> None:
+    try:
+        total_memory_bytes = int(host["total_memory_bytes"])
+        memory_mib = int(host["memory_mib"])
+        memory_free_mib = int(host["memory_free_mib"])
+        available_memory_bytes = int(host["available_memory_bytes"])
+        temperature_c = int(host["temperature_c"])
+        free_bytes = int(host["free_bytes"])
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
+        raise CertificationValidationError(
+            "host evidence is incomplete"
+        ) from error
+
+    actual = {
+        "accelerator": str(host.get("accelerator", "")),
+        "architecture": str(host.get("architecture", "")).lower(),
+        "cuda_version": str(host.get("cuda_version", "")),
+        "driver": str(host.get("driver", "")),
+        "firmware_version": str(host.get("firmware_version", "")),
+        "kernel": str(host.get("kernel", "")),
+        "memory_mib": memory_mib,
+        "os": str(host.get("os", "")).lower(),
+    }
+    computed_fingerprint = sha256(
+        json.dumps(
+            actual,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
+    accepted_architectures = {str(hardware["architecture"]).lower()}
+    if "arm64" in accepted_architectures:
+        accepted_architectures.add("aarch64")
+    docker_architecture = str(host.get("docker_architecture", "")).lower()
+
+    if (
+        host.get("strict_ok") is not True
+        or host.get("issues") != []
+        or actual["os"] != str(hardware["os"]).lower()
+        or actual["architecture"] not in accepted_architectures
+        or docker_architecture not in accepted_architectures
+        or re.fullmatch(
+            str(hardware["accelerator_pattern"]),
+            actual["accelerator"],
+        )
+        is None
+        or not re.fullmatch(
+            str(hardware["driver_pattern"]),
+            actual["driver"],
+        )
+        or not re.fullmatch(
+            str(hardware["kernel_pattern"]),
+            actual["kernel"],
+        )
+        or not re.fullmatch(
+            str(hardware["cuda_version_pattern"]),
+            actual["cuda_version"],
+        )
+        or not re.fullmatch(
+            str(hardware["firmware_pattern"]),
+            actual["firmware_version"],
+        )
+        or memory_mib != total_memory_bytes // (1024 * 1024)
+        or memory_mib < int(hardware["minimum_memory_mib"])
+        or available_memory_bytes > total_memory_bytes
+        or memory_free_mib != available_memory_bytes // (1024 * 1024)
+        or available_memory_bytes
+        < int(hardware["minimum_available_memory_bytes"])
+        or temperature_c < 0
+        or temperature_c > int(hardware["maximum_temperature_c"])
+        or host.get("nvidia_container_runtime") is not True
+        or host.get("thermal_slowdown_active") is not False
+        or host.get("power_supply_attested") is not True
+        or free_bytes < int(hardware["minimum_free_bytes"])
+        or host.get("hardware_fingerprint_sha256") != fingerprint
+        or computed_fingerprint != fingerprint
+        or host.get("device_identity_commitment_sha256")
+        != device_identity_commitment
+    ):
+        raise CertificationValidationError(
+            "host evidence does not match the locked GB10 hardware"
+        )

@@ -2,23 +2,40 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 from hashlib import sha256
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
+import secrets
+import stat
 import tempfile
 from typing import Any, Sequence
 
 import yaml
 
+from qwen36_repro.certification import (
+    CertificationValidationError,
+    validate_certification_host,
+)
 from qwen36_repro.lockfile import (
     LockValidationError,
+    ProfileSpec,
     ReleaseLock,
     load_lock,
 )
+from qwen36_repro.metrics import evaluate
 
 
 MACHINE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+TOKEN_MACHINE_ID_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:"
+    r"hf_[A-Za-z0-9]{20,}|"
+    r"ghp_[A-Za-z0-9]{20,}|"
+    r"github_pat_[A-Za-z0-9_]{20,}"
+    r")(?![A-Za-z0-9_])"
+)
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 PROFILE_NAMES = ("cache-on", "cache-off")
@@ -32,6 +49,27 @@ RUN_FILES = (
 
 class EvidenceError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class FileSnapshot:
+    path: Path
+    label: str
+    data: bytes
+    identity: tuple[int, int]
+    size: int
+    mtime_ns: int
+    sha256: str
+
+
+@dataclass(frozen=True)
+class OutputTarget:
+    path: Path
+    parent: Path
+    name: str
+    parent_identity: tuple[int, int]
+    existing_target: Path | None
+    is_symlink: bool
 
 
 def _mapping(value: object, label: str) -> dict[str, Any]:
@@ -73,7 +111,7 @@ def _existing_path(
     return resolved
 
 
-def _output_path(root: Path, value: Path) -> tuple[Path, Path, bool]:
+def _output_path(root: Path, value: Path) -> OutputTarget:
     candidate = _path_from_root(root, value)
     if ".." in value.parts:
         raise EvidenceError("output must stay inside repository root")
@@ -92,11 +130,11 @@ def _output_path(root: Path, value: Path) -> tuple[Path, Path, bool]:
             resolved.relative_to(root)
             if not resolved.is_file():
                 raise EvidenceError("output must be a regular file")
-            target = resolved
+            existing_target: Path | None = resolved
         elif is_symlink:
             raise EvidenceError("output must be a regular file")
         else:
-            target = parent / candidate.name
+            existing_target = None
     except EvidenceError:
         raise
     except (FileNotFoundError, OSError, RuntimeError, ValueError) as error:
@@ -105,40 +143,126 @@ def _output_path(root: Path, value: Path) -> tuple[Path, Path, bool]:
         ) from error
     if not candidate.name or candidate.name in {".", ".."}:
         raise EvidenceError("output must name a file inside repository root")
-    return parent / candidate.name, target, is_symlink
-
-
-def _sha256_file(path: Path) -> str:
-    digest = sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(8 * 1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError as error:
-        raise EvidenceError(f"unable to read required file: {path}") from error
-    return digest.hexdigest()
+    return OutputTarget(
+        path=parent / candidate.name,
+        parent=parent,
+        name=candidate.name,
+        parent_identity=_file_identity(parent, "output parent"),
+        existing_target=existing_target,
+        is_symlink=is_symlink,
+    )
 
 
 def _file_identity(path: Path, label: str) -> tuple[int, int]:
     try:
         status = path.stat()
     except OSError as error:
-        raise EvidenceError(f"unable to inspect {label}: {path}") from error
+        raise EvidenceError(f"unable to inspect {label}") from error
     return status.st_dev, status.st_ino
 
 
-def _load_json_object(path: Path, label: str) -> dict[str, Any]:
+def _directory_is_within(
+    directory: Path,
+    ancestor: Path,
+    root: Path,
+) -> bool:
+    ancestor_identity = _file_identity(
+        ancestor,
+        "protected input directory",
+    )
+    root_identity = _file_identity(root, "repository root")
+    current = directory
+    while True:
+        current_identity = _file_identity(current, "output parent")
+        if current_identity == ancestor_identity:
+            return True
+        if current_identity == root_identity or current.parent == current:
+            return False
+        current = current.parent
+
+
+def _read_snapshot(path: Path, label: str) -> FileSnapshot:
+    descriptor: int | None = None
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
-        raise EvidenceError(f"unable to read {label}: {path}") from error
+        descriptor = os.open(
+            path,
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+        )
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode):
+            raise EvidenceError(f"{label} must be a regular file")
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(descriptor, 8 * 1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        after = os.fstat(descriptor)
+    except OSError as error:
+        raise EvidenceError(f"unable to read {label}") from error
+    finally:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+    data = b"".join(chunks)
+    before_state = (
+        before.st_dev,
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
+    )
+    after_state = (
+        after.st_dev,
+        after.st_ino,
+        after.st_size,
+        after.st_mtime_ns,
+    )
+    if before_state != after_state or len(data) != after.st_size:
+        raise EvidenceError(f"{label} changed while it was read")
+    return FileSnapshot(
+        path=path,
+        label=label,
+        data=data,
+        identity=(after.st_dev, after.st_ino),
+        size=after.st_size,
+        mtime_ns=after.st_mtime_ns,
+        sha256=sha256(data).hexdigest(),
+    )
+
+
+def _snapshot(
+    path: Path,
+    label: str,
+    snapshots: dict[Path, FileSnapshot],
+) -> FileSnapshot:
+    if path not in snapshots:
+        snapshots[path] = _read_snapshot(path, label)
+    return snapshots[path]
+
+
+def _load_json_object(
+    snapshot: FileSnapshot,
+    label: str,
+) -> dict[str, Any]:
+    try:
+        value = json.loads(snapshot.data.decode("utf-8"))
+    except (UnicodeError, ValueError) as error:
+        raise EvidenceError(f"unable to read {label}") from error
     return _mapping(value, label)
 
 
-def _load_candidate(path: Path) -> tuple[dict[str, Any], ReleaseLock]:
+def _load_candidate(
+    snapshot: FileSnapshot,
+) -> tuple[dict[str, Any], ReleaseLock]:
+    temporary: Path | None = None
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-        lock = load_lock(path)
+        raw = yaml.safe_load(snapshot.data.decode("utf-8"))
+        with tempfile.NamedTemporaryFile(delete=False) as handle:
+            handle.write(snapshot.data)
+            temporary = Path(handle.name)
+        lock = load_lock(temporary)
     except (
         OSError,
         UnicodeError,
@@ -147,8 +271,15 @@ def _load_candidate(path: Path) -> tuple[dict[str, Any], ReleaseLock]:
         KeyError,
         TypeError,
         ValueError,
+        OverflowError,
     ) as error:
-        raise EvidenceError(f"candidate lock is invalid: {path}") from error
+        raise EvidenceError("candidate lock is invalid") from error
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
     return _mapping(raw, "candidate lock"), lock
 
 
@@ -169,6 +300,7 @@ def _locked_repository_file(
 def _locked_profile_values(
     root: Path,
     raw_profiles: dict[str, Any],
+    snapshots: dict[Path, FileSnapshot],
 ) -> tuple[dict[str, dict[str, str]], set[Path]]:
     values: dict[str, dict[str, str]] = {}
     protected_paths: set[Path] = set()
@@ -196,12 +328,45 @@ def _locked_profile_values(
                 raw_profile.get(path_field),
                 f"candidate {name} {label}",
             )
-            if _sha256_file(path) != locked_hash:
+            file_snapshot = _snapshot(
+                path,
+                f"candidate {name} {label}",
+                snapshots,
+            )
+            if file_snapshot.sha256 != locked_hash:
                 raise EvidenceError(
                     f"candidate {name} {label} file has changed"
                 )
             protected_paths.add(path)
             output_values[hash_field] = locked_hash
+        if name == "cache-on":
+            supplemental_hash = raw_profile.get(
+                "supplemental_workload_sha256"
+            )
+            if (
+                not isinstance(supplemental_hash, str)
+                or SHA256_RE.fullmatch(supplemental_hash) is None
+            ):
+                raise EvidenceError(
+                    "candidate cache-on supplemental workload SHA256 "
+                    "is invalid"
+                )
+            supplemental_path = _locked_repository_file(
+                root,
+                raw_profile.get("supplemental_workload"),
+                "candidate cache-on supplemental workload",
+            )
+            supplemental_snapshot = _snapshot(
+                supplemental_path,
+                "candidate cache-on supplemental workload",
+                snapshots,
+            )
+            if supplemental_snapshot.sha256 != supplemental_hash:
+                raise EvidenceError(
+                    "candidate cache-on supplemental workload file "
+                    "has changed"
+                )
+            protected_paths.add(supplemental_path)
         values[name] = output_values
     return values, protected_paths
 
@@ -213,20 +378,29 @@ def _run_artifacts(
     release: str,
     candidate_lock_sha256: str,
     locked_hashes: dict[str, str],
-) -> tuple[dict[str, str], str, str, set[Path]]:
+    profile_spec: ProfileSpec,
+    hardware: dict[str, Any],
+    snapshots: dict[Path, FileSnapshot],
+) -> tuple[dict[str, str], str, str, set[Path], Path]:
     resolved_run = _existing_path(
         root,
         run_dir,
         f"{profile} run",
         directory=True,
     )
-    artifacts = {
+    artifact_paths = {
         name: _existing_path(
-            root,
-            resolved_run / name,
-            f"{profile} run {name}",
+            root, resolved_run / name, f"{profile} run {name}"
         )
         for name in RUN_FILES
+    }
+    artifacts = {
+        name: _snapshot(
+            path,
+            f"{profile} run {name}",
+            snapshots,
+        )
+        for name, path in artifact_paths.items()
     }
     summary = _load_json_object(
         artifacts["summary.json"],
@@ -264,9 +438,20 @@ def _run_artifacts(
         or SHA256_RE.fullmatch(commitment) is None
     ):
         raise EvidenceError(f"{profile} host device commitment is invalid")
+    try:
+        validate_certification_host(
+            host,
+            hardware,
+            fingerprint,
+            commitment,
+        )
+    except CertificationValidationError as error:
+        raise EvidenceError(
+            f"{profile} host does not match candidate hardware"
+        ) from error
 
     if (
-        _sha256_file(artifacts["release-lock.yaml"])
+        artifacts["release-lock.yaml"].sha256
         != candidate_lock_sha256
     ):
         raise EvidenceError(
@@ -278,14 +463,50 @@ def _run_artifacts(
         f"{profile} raw results",
     )
     core = raw_results.get("core")
-    if not isinstance(core, list) or not core:
+    if (
+        not isinstance(core, list)
+        or not core
+        or not all(isinstance(row, dict) for row in core)
+    ):
         raise EvidenceError(
-            f"{profile} raw results core must be a non-empty list"
+            f"{profile} raw results core must be a non-empty list of rows"
+        )
+    rows = [dict(row) for row in core]
+    try:
+        rounds = {int(row["round"]) for row in rows}
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
+        raise EvidenceError(
+            f"{profile} raw results have invalid rounds"
+        ) from error
+    if rounds != {1, 2, 3}:
+        raise EvidenceError(
+            f"{profile} raw results require exactly three rounds"
+        )
+    try:
+        evaluation = evaluate(
+            rows,  # type: ignore[arg-type]
+            profile_spec.reference,
+            tolerance=profile_spec.tolerance,
+            cv_limit=profile_spec.cv_limit,
+        )
+    except (
+        KeyError,
+        TypeError,
+        ValueError,
+        OverflowError,
+        ZeroDivisionError,
+    ) as error:
+        raise EvidenceError(f"{profile} raw results are invalid") from error
+    if evaluation.status != "REPRODUCED":
+        raise EvidenceError(
+            f"{profile} raw results must evaluate as REPRODUCED"
         )
 
-    raw_relative = artifacts["raw-results.json"].relative_to(root).as_posix()
+    raw_relative = (
+        artifacts["raw-results.json"].path.relative_to(root).as_posix()
+    )
     environment_relative = (
-        artifacts["environment.json"].relative_to(root).as_posix()
+        artifacts["environment.json"].path.relative_to(root).as_posix()
     )
     return (
         {
@@ -296,45 +517,159 @@ def _run_artifacts(
         },
         fingerprint,
         commitment,
-        set(artifacts.values()),
+        set(artifact_paths.values()),
+        resolved_run,
     )
 
 
+def _revalidate_snapshots(
+    snapshots: dict[Path, FileSnapshot],
+) -> None:
+    for original in snapshots.values():
+        current = _read_snapshot(original.path, original.label)
+        if (
+            current.identity != original.identity
+            or current.size != original.size
+            or current.mtime_ns != original.mtime_ns
+            or current.sha256 != original.sha256
+        ):
+            raise EvidenceError(
+                f"{original.label} changed during validation"
+            )
+
+
+def _close_fd(descriptor: int) -> None:
+    os.close(descriptor)
+
+
 def _atomic_write_json(
-    path: Path,
+    target: OutputTarget,
     value: dict[str, object],
     protected_identities: set[tuple[int, int]],
+    snapshots: dict[Path, FileSnapshot],
 ) -> None:
-    temporary: Path | None = None
+    content = (
+        json.dumps(value, sort_keys=True, indent=2) + "\n"
+    ).encode("utf-8")
+    parent_descriptor: int | None = None
+    temporary_descriptor: int | None = None
+    temporary_name: str | None = None
+    published = False
     try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as handle:
-            json.dump(value, handle, sort_keys=True, indent=2)
-            handle.write("\n")
-            temporary = Path(handle.name)
+        parent_descriptor = os.open(
+            target.parent,
+            os.O_RDONLY
+            | getattr(os, "O_DIRECTORY", 0)
+            | getattr(os, "O_NOFOLLOW", 0),
+        )
+        parent_status = os.fstat(parent_descriptor)
         if (
-            _file_identity(temporary, "temporary output")
+            (parent_status.st_dev, parent_status.st_ino)
+            != target.parent_identity
+        ):
+            raise EvidenceError("output parent changed during validation")
+        try:
+            os.stat(
+                target.name,
+                dir_fd=parent_descriptor,
+                follow_symlinks=False,
+            )
+        except FileNotFoundError:
+            pass
+        else:
+            raise EvidenceError("output must not already exist")
+
+        for _attempt in range(100):
+            temporary_name = (
+                f".{target.name}.tmp-{secrets.token_hex(12)}"
+            )
+            try:
+                temporary_descriptor = os.open(
+                    temporary_name,
+                    os.O_WRONLY
+                    | os.O_CREAT
+                    | os.O_EXCL
+                    | getattr(os, "O_NOFOLLOW", 0),
+                    0o600,
+                    dir_fd=parent_descriptor,
+                )
+                break
+            except FileExistsError:
+                continue
+        if temporary_descriptor is None:
+            raise EvidenceError("unable to create unique temporary output")
+        temporary_status = os.fstat(temporary_descriptor)
+        if (
+            (temporary_status.st_dev, temporary_status.st_ino)
             in protected_identities
         ):
             raise EvidenceError(
                 "temporary output must not alias a protected input"
             )
-        temporary.replace(path)
+
+        offset = 0
+        while offset < len(content):
+            written = os.write(temporary_descriptor, content[offset:])
+            if written <= 0:
+                raise OSError("short output write")
+            offset += written
+        os.fsync(temporary_descriptor)
+        _close_fd(temporary_descriptor)
+        temporary_descriptor = None
+
+        _revalidate_snapshots(snapshots)
+        os.link(
+            temporary_name,
+            target.name,
+            src_dir_fd=parent_descriptor,
+            dst_dir_fd=parent_descriptor,
+            follow_symlinks=False,
+        )
+        published = True
+        os.unlink(temporary_name, dir_fd=parent_descriptor)
+        temporary_name = None
+        os.fsync(parent_descriptor)
+        _close_fd(parent_descriptor)
+        parent_descriptor = None
     except (EvidenceError, OSError) as error:
-        if temporary is not None:
+        if temporary_descriptor is not None:
             try:
-                temporary.unlink(missing_ok=True)
+                os.close(temporary_descriptor)
+            except OSError:
+                pass
+        if parent_descriptor is not None:
+            if published:
+                try:
+                    os.unlink(target.name, dir_fd=parent_descriptor)
+                except OSError:
+                    try:
+                        target.path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            if temporary_name is not None:
+                try:
+                    os.unlink(
+                        temporary_name,
+                        dir_fd=parent_descriptor,
+                    )
+                except OSError:
+                    try:
+                        (target.parent / temporary_name).unlink(
+                            missing_ok=True
+                        )
+                    except OSError:
+                        pass
+            try:
+                os.fsync(parent_descriptor)
+            except OSError:
+                pass
+            try:
+                os.close(parent_descriptor)
             except OSError:
                 pass
         if isinstance(error, EvidenceError):
             raise
-        raise EvidenceError(f"unable to write output: {path}") from error
+        raise EvidenceError("unable to write output") from error
 
 
 def prepare_evidence(
@@ -359,18 +694,28 @@ def prepare_evidence(
         candidate_lock,
         "candidate lock",
     )
-    output_path, output_target, output_is_symlink = _output_path(root, output)
-    if MACHINE_ID_RE.fullmatch(machine_id) is None:
+    output_target = _output_path(root, output)
+    if (
+        MACHINE_ID_RE.fullmatch(machine_id) is None
+        or TOKEN_MACHINE_ID_RE.search(machine_id) is not None
+    ):
         raise EvidenceError("machine_id is invalid")
     if independent_physical_machine_attested is not True:
         raise EvidenceError(
             "independent physical machine attestation is required"
         )
 
-    raw_lock, loaded_lock = _load_candidate(candidate_path)
+    snapshots: dict[Path, FileSnapshot] = {}
+    candidate_snapshot = _snapshot(
+        candidate_path,
+        "candidate lock",
+        snapshots,
+    )
+    raw_lock, loaded_lock = _load_candidate(candidate_snapshot)
     if raw_lock.get("release_state") != "candidate":
         raise EvidenceError("candidate lock release_state must be candidate")
     raw_profiles = _mapping(raw_lock.get("profiles"), "candidate profiles")
+    raw_hardware = _mapping(raw_lock.get("hardware"), "candidate hardware")
     if set(raw_profiles) != set(PROFILE_NAMES):
         raise EvidenceError(
             "candidate profiles must contain exactly cache-on and cache-off"
@@ -388,12 +733,14 @@ def prepare_evidence(
     locked_values, protected_paths = _locked_profile_values(
         root,
         raw_profiles,
+        snapshots,
     )
     protected_paths.add(candidate_path)
-    candidate_sha256 = _sha256_file(candidate_path)
+    candidate_sha256 = candidate_snapshot.sha256
 
     profiles: dict[str, dict[str, str]] = {}
     identities: dict[str, tuple[str, str]] = {}
+    protected_directories = {candidate_path.parent}
     for name, run_dir in (
         ("cache-on", cache_on_run),
         ("cache-off", cache_off_run),
@@ -403,6 +750,7 @@ def prepare_evidence(
             fingerprint,
             commitment,
             run_protected_paths,
+            resolved_run,
         ) = _run_artifacts(
             root,
             run_dir,
@@ -410,22 +758,35 @@ def prepare_evidence(
             loaded_lock.release,
             candidate_sha256,
             locked_values[name],
+            loaded_lock.profiles[name],
+            raw_hardware,
+            snapshots,
         )
         profiles[name] = profile_evidence
         identities[name] = (fingerprint, commitment)
         protected_paths.update(run_protected_paths)
+        protected_directories.add(resolved_run)
 
     protected_identities = {
-        _file_identity(path, "protected input")
-        for path in protected_paths
+        snapshots[path].identity for path in protected_paths
     }
     if (
-        output_target.exists()
-        and _file_identity(output_target, "output") in protected_identities
+        output_target.existing_target is not None
+        and _file_identity(output_target.existing_target, "output")
+        in protected_identities
     ):
         raise EvidenceError("output must not alias a protected input")
-    if output_is_symlink:
-        raise EvidenceError("output must be a regular file")
+    if output_target.existing_target is not None:
+        raise EvidenceError("output must not already exist")
+    for protected_directory in protected_directories:
+        if _directory_is_within(
+            output_target.parent,
+            protected_directory,
+            root,
+        ):
+            raise EvidenceError(
+                "output must not be inside a protected input directory"
+            )
 
     cache_on_identity = identities["cache-on"]
     cache_off_identity = identities["cache-off"]
@@ -448,7 +809,12 @@ def prepare_evidence(
         "independent_physical_machine_attested": True,
         "profiles": profiles,
     }
-    _atomic_write_json(output_path, document, protected_identities)
+    _atomic_write_json(
+        output_target,
+        document,
+        protected_identities,
+        snapshots,
+    )
     return document
 
 

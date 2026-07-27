@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -26,6 +27,7 @@ def load_tool(name: str):
 
 
 tool = load_tool("prepare_certification_evidence")
+materializer = load_tool("materialize_release")
 
 
 def _sha256(path: Path) -> str:
@@ -70,6 +72,18 @@ def _candidate_lock(root: Path) -> dict[str, object]:
     revision = "b" * 40
     image_ref = f"ghcr.io/acme/qwen36@sha256:{immutable_sha}"
     profiles: dict[str, dict[str, object]] = {}
+    references = {
+        "cache-on": {
+            "ttft_ms": 100.0,
+            "prefill_tps": 200.0,
+            "decode_tps": 50.0,
+        },
+        "cache-off": {
+            "ttft_ms": 150.0,
+            "prefill_tps": 180.0,
+            "decode_tps": 49.0,
+        },
+    }
     for name in ("cache-on", "cache-off"):
         profile_path = root / f"profiles/{name}/profile.yaml"
         compose_path = root / f"profiles/{name}/compose.yaml"
@@ -105,11 +119,7 @@ def _candidate_lock(root: Path) -> dict[str, object]:
             "health_url": "http://127.0.0.1:30000/health",
             "workload": workload_path.relative_to(root).as_posix(),
             "workload_sha256": _sha256(workload_path),
-            "reference": {
-                "ttft_ms": 100.0,
-                "prefill_tps": 200.0,
-                "decode_tps": 50.0,
-            },
+            "reference": references[name],
             "tolerance": 0.05,
             "cv_limit": 0.03,
         }
@@ -190,10 +200,48 @@ def evidence_fixture(tmp_path: Path) -> EvidenceFixture:
     raw_lock = _candidate_lock(root)
     candidate_lock = root / ".data/candidate/v1.0.0/release-lock.yaml"
     _write_yaml(candidate_lock, raw_lock)
-    fingerprint = sha256(b"test15-hardware").hexdigest()
+    memory_mib = 122880
+    total_memory_bytes = memory_mib * 1024 * 1024
+    available_memory_bytes = 100_000_000_000
+    actual_hardware = {
+        "accelerator": "NVIDIA GB10",
+        "architecture": "aarch64",
+        "cuda_version": "13.0",
+        "driver": "580.00",
+        "firmware_version": "96.10.00.00.01",
+        "kernel": "6.8.0",
+        "memory_mib": memory_mib,
+        "os": "linux",
+    }
+    fingerprint = sha256(
+        json.dumps(
+            actual_hardware,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
     commitment = sha256(b"test15-device").hexdigest()
     host = {
         "strict_ok": True,
+        "os": actual_hardware["os"],
+        "architecture": actual_hardware["architecture"],
+        "kernel": actual_hardware["kernel"],
+        "docker_architecture": "aarch64",
+        "accelerator": actual_hardware["accelerator"],
+        "driver": actual_hardware["driver"],
+        "total_memory_bytes": total_memory_bytes,
+        "memory_mib": memory_mib,
+        "memory_free_mib": (
+            available_memory_bytes // (1024 * 1024)
+        ),
+        "available_memory_bytes": available_memory_bytes,
+        "temperature_c": 45,
+        "cuda_version": actual_hardware["cuda_version"],
+        "firmware_version": actual_hardware["firmware_version"],
+        "nvidia_container_runtime": True,
+        "thermal_slowdown_active": False,
+        "power_supply_attested": True,
+        "free_bytes": 200_000_000_000,
         "issues": [],
         "hardware_fingerprint_sha256": fingerprint,
         "device_identity_commitment_sha256": commitment,
@@ -201,6 +249,7 @@ def evidence_fixture(tmp_path: Path) -> EvidenceFixture:
     runs: dict[str, Path] = {}
     for name in ("cache-on", "cache-off"):
         run_dir = root / f".data/second/{name}"
+        reference = raw_lock["profiles"][name]["reference"]  # type: ignore[index]
         write_run_artifacts(
             run_dir=run_dir,
             lock_path=candidate_lock,
@@ -210,9 +259,9 @@ def evidence_fixture(tmp_path: Path) -> EvidenceFixture:
             raw_rows=[
                 {
                     "round": round_number,
-                    "ttft_ms": 100.0,
-                    "prefill_tps": 200.0,
-                    "decode_tps": 50.0,
+                    "ttft_ms": reference["ttft_ms"],
+                    "prefill_tps": reference["prefill_tps"],
+                    "decode_tps": reference["decode_tps"],
                 }
                 for round_number in (1, 2, 3)
             ],
@@ -371,8 +420,41 @@ def test_rejects_non_candidate_lock(evidence_fixture: EvidenceFixture) -> None:
     _assert_rejected(evidence_fixture, "release_state.*candidate")
 
 
+def test_rejects_overflowing_candidate_numeric_value(
+    evidence_fixture: EvidenceFixture,
+) -> None:
+    raw_lock = yaml.safe_load(
+        evidence_fixture.candidate_lock.read_text(encoding="utf-8")
+    )
+    raw_lock["hardware"]["minimum_free_bytes"] = float("inf")
+    _write_yaml(evidence_fixture.candidate_lock, raw_lock)
+
+    _assert_rejected(evidence_fixture, "candidate lock is invalid")
+
+
 @pytest.mark.parametrize("machine_id", ("", "../test15", "test 15", "x" * 129))
 def test_rejects_invalid_machine_id(
+    evidence_fixture: EvidenceFixture,
+    machine_id: str,
+) -> None:
+    _assert_rejected(
+        evidence_fixture,
+        "machine_id",
+        machine_id=machine_id,
+    )
+
+
+@pytest.mark.parametrize(
+    "machine_id",
+    (
+        "h" + "f_abcdefghijklmnopqrstuvwxyz",
+        "gh" + "p_abcdefghijklmnopqrstuvwxyz",
+        "github" + "_pat_abcdefghijklmnopqrstuvwxyz",
+        "machine-gh" + "p_abcdefghijklmnopqrstuvwxyz",
+        "x.github" + "_pat_abcdefghijklmnopqrstuvwxyz",
+    ),
+)
+def test_rejects_token_shaped_machine_id(
     evidence_fixture: EvidenceFixture,
     machine_id: str,
 ) -> None:
@@ -479,9 +561,68 @@ def test_rejects_invalid_strict_host_evidence(
 
 
 @pytest.mark.parametrize(
+    ("field", "value"),
+    (
+        ("os", "darwin"),
+        ("architecture", "x86_64"),
+        ("docker_architecture", "amd64"),
+        ("accelerator", "NVIDIA A100"),
+        ("driver", "579.00"),
+        ("kernel", "6.7.0"),
+        ("cuda_version", "12.8"),
+        ("firmware_version", "00.00.00.00.00"),
+        ("total_memory_bytes", 1),
+        ("memory_mib", 119999),
+        ("available_memory_bytes", 130_000_000_000),
+        ("memory_free_mib", 0),
+        ("temperature_c", -1),
+        ("temperature_c", 81),
+        ("nvidia_container_runtime", False),
+        ("thermal_slowdown_active", True),
+        ("power_supply_attested", False),
+        ("free_bytes", 159_999_999_999),
+    ),
+)
+def test_rejects_host_that_does_not_match_candidate_hardware(
+    evidence_fixture: EvidenceFixture,
+    field: str,
+    value: object,
+) -> None:
+    def mutate(document: dict[str, object]) -> None:
+        host = document["host"]
+        assert isinstance(host, dict)
+        host[field] = value
+
+    _mutate_json(
+        evidence_fixture.cache_on_run / "environment.json",
+        mutate,
+    )
+    _assert_rejected(evidence_fixture, "host")
+
+
+def test_rejects_overflowing_host_numeric_value(
+    evidence_fixture: EvidenceFixture,
+) -> None:
+    def mutate(document: dict[str, object]) -> None:
+        host = document["host"]
+        assert isinstance(host, dict)
+        host["total_memory_bytes"] = float("inf")
+
+    _mutate_json(
+        evidence_fixture.cache_on_run / "environment.json",
+        mutate,
+    )
+    _assert_rejected(evidence_fixture, "host")
+
+
+@pytest.mark.parametrize(
     ("field", "value", "match"),
     (
-        ("hardware_fingerprint_sha256", "d" * 64, "fingerprint.*match"),
+        (
+            "hardware_fingerprint_sha256",
+            "d" * 64,
+            "host.*candidate hardware",
+        ),
         ("device_identity_commitment_sha256", "e" * 64, "commitment.*match"),
     ),
 )
@@ -514,6 +655,145 @@ def test_rejects_missing_or_invalid_raw_results_core(
     else:
         _write_json(path, {"core": core})
     _assert_rejected(evidence_fixture, "core.*non-empty list")
+
+
+@pytest.mark.parametrize(
+    "invalid_rows",
+    (
+        ["garbage"],
+        [
+            {
+                "round": 1,
+                "ttft_ms": 100.0,
+                "prefill_tps": 200.0,
+            },
+            {
+                "round": 2,
+                "ttft_ms": 100.0,
+                "prefill_tps": 200.0,
+                "decode_tps": 50.0,
+            },
+            {
+                "round": 3,
+                "ttft_ms": 100.0,
+                "prefill_tps": 200.0,
+                "decode_tps": 50.0,
+            },
+        ],
+        [
+            {
+                "round": round_number,
+                "ttft_ms": float("nan"),
+                "prefill_tps": 200.0,
+                "decode_tps": 50.0,
+            }
+            for round_number in (1, 2, 3)
+        ],
+        [
+            {
+                "round": round_number,
+                "ttft_ms": 100.0,
+                "prefill_tps": -1.0,
+                "decode_tps": 50.0,
+            }
+            for round_number in (1, 2, 3)
+        ],
+    ),
+    ids=("garbage-row", "missing-metric", "nonfinite", "negative"),
+)
+def test_rejects_invalid_raw_benchmark_rows(
+    evidence_fixture: EvidenceFixture,
+    invalid_rows: object,
+) -> None:
+    _write_json(
+        evidence_fixture.cache_on_run / "raw-results.json",
+        {"core": invalid_rows},
+    )
+    _assert_rejected(evidence_fixture, "raw results")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    (
+        ("round", float("inf")),
+        ("ttft_ms", 10**400),
+    ),
+    ids=("round-overflow", "metric-overflow"),
+)
+def test_rejects_overflowing_raw_benchmark_values(
+    evidence_fixture: EvidenceFixture,
+    field: str,
+    value: object,
+) -> None:
+    rows = [
+        {
+            "round": round_number,
+            "ttft_ms": 100.0,
+            "prefill_tps": 200.0,
+            "decode_tps": 50.0,
+        }
+        for round_number in (1, 2, 3)
+    ]
+    rows[0][field] = value
+    _write_json(
+        evidence_fixture.cache_on_run / "raw-results.json",
+        {"core": rows},
+    )
+
+    _assert_rejected(evidence_fixture, "raw results")
+
+
+@pytest.mark.parametrize(
+    "rounds",
+    ((1, 1, 2), (1, 2), (1, 2, 3, 4)),
+    ids=("duplicate-and-missing", "missing", "extra"),
+)
+def test_rejects_raw_benchmark_with_wrong_round_set(
+    evidence_fixture: EvidenceFixture,
+    rounds: tuple[int, ...],
+) -> None:
+    rows = [
+        {
+            "round": round_number,
+            "ttft_ms": 100.0,
+            "prefill_tps": 200.0,
+            "decode_tps": 50.0,
+        }
+        for round_number in rounds
+    ]
+    _write_json(
+        evidence_fixture.cache_on_run / "raw-results.json",
+        {"core": rows},
+    )
+    _assert_rejected(evidence_fixture, "exactly.*rounds")
+
+
+@pytest.mark.parametrize(
+    "ttft_values",
+    (
+        (90.0, 100.0, 110.0),
+        (110.0, 110.0, 110.0),
+    ),
+    ids=("cv-above-limit", "outside-reference-tolerance"),
+)
+def test_rejects_raw_benchmark_that_does_not_reproduce_candidate(
+    evidence_fixture: EvidenceFixture,
+    ttft_values: tuple[float, float, float],
+) -> None:
+    rows = [
+        {
+            "round": round_number,
+            "ttft_ms": ttft,
+            "prefill_tps": 200.0,
+            "decode_tps": 50.0,
+        }
+        for round_number, ttft in zip((1, 2, 3), ttft_values, strict=True)
+    ]
+    _write_json(
+        evidence_fixture.cache_on_run / "raw-results.json",
+        {"core": rows},
+    )
+    _assert_rejected(evidence_fixture, "raw results.*REPRODUCED")
 
 
 @pytest.mark.parametrize("unsafe", ("candidate", "run", "output"))
@@ -641,6 +921,153 @@ def test_validation_failure_preserves_existing_output(
     assert evidence_fixture.output.read_bytes() == original
 
 
+def test_rejects_existing_output_without_clobbering_it(
+    evidence_fixture: EvidenceFixture,
+) -> None:
+    original = b"existing certification evidence\n"
+    evidence_fixture.output.write_bytes(original)
+
+    with pytest.raises(tool.EvidenceError, match="must not already exist"):
+        _prepare(evidence_fixture)
+
+    assert evidence_fixture.output.read_bytes() == original
+
+
+@pytest.mark.parametrize("location", ("cache-on-run", "candidate-handoff"))
+def test_rejects_output_inside_protected_input_directories(
+    evidence_fixture: EvidenceFixture,
+    location: str,
+) -> None:
+    if location == "cache-on-run":
+        output = evidence_fixture.cache_on_run / "test15.json"
+    else:
+        output = evidence_fixture.candidate_lock.parent / "test15.json"
+    _assert_rejected(
+        evidence_fixture,
+        "protected input directory",
+        output=output,
+    )
+
+
+def test_rejects_case_variant_output_inside_run_directory(
+    evidence_fixture: EvidenceFixture,
+) -> None:
+    alias = evidence_fixture.cache_on_run.with_name(
+        evidence_fixture.cache_on_run.name.upper()
+    )
+    if not alias.exists():
+        pytest.skip("filesystem is case-sensitive")
+
+    _assert_rejected(
+        evidence_fixture,
+        "protected input directory",
+        output=alias / "test15.json",
+    )
+
+
+def test_rejects_supplemental_workload_checkout_drift(
+    evidence_fixture: EvidenceFixture,
+) -> None:
+    (
+        evidence_fixture.root / "benchmark/workloads/cache-on-hit.yaml"
+    ).write_text("changed: true\n", encoding="utf-8")
+    _assert_rejected(evidence_fixture, "supplemental workload.*changed")
+
+
+@pytest.mark.parametrize(
+    "changed_input",
+    ("raw-results", "environment", "candidate-lock", "locked-profile"),
+)
+def test_rejects_input_mutation_after_snapshot(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    changed_input: str,
+) -> None:
+    paths = {
+        "raw-results": (
+            evidence_fixture.cache_on_run / "raw-results.json"
+        ),
+        "environment": (
+            evidence_fixture.cache_off_run / "environment.json"
+        ),
+        "candidate-lock": evidence_fixture.candidate_lock,
+        "locked-profile": (
+            evidence_fixture.root / "profiles/cache-off/profile.yaml"
+        ),
+    }
+    changed_path = paths[changed_input]
+    original_write = tool._atomic_write_json
+
+    def mutate_then_write(*args: object, **kwargs: object) -> None:
+        changed_path.write_bytes(changed_path.read_bytes() + b"\n")
+        original_write(*args, **kwargs)
+
+    monkeypatch.setattr(tool, "_atomic_write_json", mutate_then_write)
+
+    with pytest.raises(tool.EvidenceError, match="changed during validation"):
+        _prepare(evidence_fixture)
+
+    assert not evidence_fixture.output.exists()
+
+
+@pytest.mark.parametrize("failure_call", (1, 2))
+def test_fsync_failure_leaves_no_output_or_temporary_file(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    failure_call: int,
+) -> None:
+    original_fsync = os.fsync
+    calls = 0
+
+    def fail_fsync(descriptor: int) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == failure_call:
+            raise OSError("injected fsync failure")
+        original_fsync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", fail_fsync)
+
+    with pytest.raises(tool.EvidenceError, match="unable to write output"):
+        _prepare(evidence_fixture)
+
+    assert not evidence_fixture.output.exists()
+    assert not list(
+        evidence_fixture.output.parent.glob(
+            f".{evidence_fixture.output.name}.tmp-*"
+        )
+    )
+
+
+@pytest.mark.parametrize("failure_call", (1, 2))
+def test_close_failure_leaves_no_output_or_temporary_file(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    failure_call: int,
+) -> None:
+    original_close = tool._close_fd
+    calls = 0
+
+    def fail_close(descriptor: int) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == failure_call:
+            raise OSError("injected close failure")
+        original_close(descriptor)
+
+    monkeypatch.setattr(tool, "_close_fd", fail_close)
+
+    with pytest.raises(tool.EvidenceError, match="unable to write output"):
+        _prepare(evidence_fixture)
+
+    assert not evidence_fixture.output.exists()
+    assert not list(
+        evidence_fixture.output.parent.glob(
+            f".{evidence_fixture.output.name}.tmp-*"
+        )
+    )
+
+
 def test_cli_parse_error_does_not_leak_artifact_contents(
     evidence_fixture: EvidenceFixture,
     capsys: pytest.CaptureFixture[str],
@@ -674,6 +1101,44 @@ def test_cli_parse_error_does_not_leak_artifact_contents(
     assert raised.value.code == 2
     assert captured.out == ""
     assert secret_marker not in captured.err
+    assert str(evidence_fixture.root) not in captured.err
+    assert not evidence_fixture.output.exists()
+
+
+def test_cli_numeric_parse_error_is_controlled_and_path_safe(
+    evidence_fixture: EvidenceFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    raw_results = evidence_fixture.cache_on_run / "raw-results.json"
+    raw_results.write_text(
+        '{"core":[{"round":' + ("9" * 5000) + "}]}",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(SystemExit) as raised:
+        tool.main(
+            [
+                "--repository-root",
+                str(evidence_fixture.root),
+                "--candidate-lock",
+                str(evidence_fixture.candidate_lock),
+                "--machine-id",
+                "test15",
+                "--cache-on-run",
+                str(evidence_fixture.cache_on_run),
+                "--cache-off-run",
+                str(evidence_fixture.cache_off_run),
+                "--independent-physical-machine-attested",
+                "--output",
+                str(evidence_fixture.output),
+            ]
+        )
+
+    captured = capsys.readouterr()
+    assert raised.value.code == 2
+    assert captured.out == ""
+    assert "traceback" not in captured.err.lower()
+    assert str(evidence_fixture.root) not in captured.err
     assert not evidence_fixture.output.exists()
 
 
@@ -744,3 +1209,33 @@ def test_rejects_case_variant_output_alias_to_protected_input(
         _prepare(evidence_fixture, output=alias)
 
     assert protected_path.read_bytes() == original
+
+
+def test_prepared_evidence_passes_authoritative_materializer_certification(
+    evidence_fixture: EvidenceFixture,
+) -> None:
+    fixture = evidence_fixture
+    prepared = _prepare(fixture)
+    raw_lock = yaml.safe_load(
+        fixture.candidate_lock.read_text(encoding="utf-8")
+    )
+
+    evidence, paths = materializer._certification(
+        {
+            "certification_evidence": [
+                fixture.output.relative_to(fixture.root).as_posix()
+            ]
+        },
+        fixture.root,
+        "candidate",
+        "v1.0.0",
+        fixture.image_ref,
+        raw_lock["profiles"],
+        raw_lock["hardware"],
+        fixture.fingerprint,
+    )
+
+    assert prepared["machine_id"] == "test15"
+    assert evidence[0]["machine_id"] == "test15"
+    assert set(evidence[0]["profiles"]) == {"cache-on", "cache-off"}
+    assert fixture.output.relative_to(fixture.root).as_posix() in paths
