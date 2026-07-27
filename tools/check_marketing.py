@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -61,6 +62,35 @@ def _png_size(path: Path) -> tuple[int, int]:
         return struct.unpack(">II", header[16:24])
     except struct.error as exc:
         raise ValueError("social preview is not a PNG") from exc
+
+
+def _png_text_metadata(path: Path) -> dict[str, str]:
+    try:
+        png = path.read_bytes()
+    except OSError:
+        return {}
+    if png[:8] != b"\x89PNG\r\n\x1a\n":
+        return {}
+
+    metadata: dict[str, str] = {}
+    offset = 8
+    while offset + 12 <= len(png):
+        length = struct.unpack(">I", png[offset : offset + 4])[0]
+        chunk_type = png[offset + 4 : offset + 8]
+        chunk_end = offset + 12 + length
+        if chunk_end > len(png):
+            return {}
+        data = png[offset + 8 : offset + 8 + length]
+        if chunk_type == b"tEXt" and b"\0" in data:
+            keyword, value = data.split(b"\0", 1)
+            try:
+                metadata[keyword.decode("latin-1")] = value.decode("latin-1")
+            except UnicodeDecodeError:
+                return {}
+        offset = chunk_end
+        if chunk_type == b"IEND":
+            return metadata
+    return {}
 
 
 def _profile_medians(candidate: object, profile: str) -> object:
@@ -277,18 +307,29 @@ def find_violations(root: Path) -> list[str]:
     svg_path = _safe_repository_path(root, social_preview.get("source"))
     if svg_path is None:
         violations.append("social preview source path must be repository-relative")
-    elif svg_path.exists() and not _svg_is_canonical(svg_path):
+    elif not svg_path.is_file():
+        violations.append("social preview SVG is missing")
+    elif not _svg_is_canonical(svg_path):
         violations.append("social preview SVG has wrong size or model name")
     png_path = _safe_repository_path(root, social_preview.get("image"))
     if png_path is None:
         violations.append("social preview image path must be repository-relative")
-    elif png_path.exists():
+    elif not png_path.is_file():
+        violations.append("social preview PNG is missing")
+    else:
         try:
             png_size = _png_size(png_path)
         except ValueError:
             png_size = None
         if png_size != SOCIAL_PREVIEW_SIZE:
             violations.append("social preview PNG must be 1280x640")
+        if svg_path is not None and svg_path.is_file():
+            source_hash = hashlib.sha256(svg_path.read_bytes()).hexdigest()
+            embedded_hash = _png_text_metadata(png_path).get(
+                "social-preview-source-sha256"
+            )
+            if embedded_hash != source_hash:
+                violations.append("social preview PNG source hash does not match SVG")
 
     return violations
 

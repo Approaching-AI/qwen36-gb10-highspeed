@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 from pathlib import Path
 import shutil
 import struct
@@ -12,6 +13,16 @@ import yaml
 def load_checker():
     path = Path("tools/check_marketing.py")
     spec = importlib.util.spec_from_file_location("check_marketing", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_renderer():
+    path = Path("tools/render_social_preview.py")
+    spec = importlib.util.spec_from_file_location("render_social_preview", path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -121,6 +132,65 @@ def test_social_preview_has_exact_dimensions_and_complete_model_name() -> None:
     assert 'height="640"' in svg
     assert "Qwen3.6-35B-A3B" in svg
     assert checker._png_size(Path("assets/social-preview.png")) == (1280, 640)
+
+
+def test_social_preview_copy_is_truthful_for_pre_release() -> None:
+    svg = Path("assets/social-preview.svg").read_text(encoding="utf-8")
+    assert "Auditable · Evidence-backed · Release certification in progress" in svg
+    assert "Signed" not in svg
+    assert "REPRODUCTION" not in svg
+
+
+def test_marketing_checker_requires_manifest_referenced_social_preview_assets(
+    tmp_path: Path,
+) -> None:
+    checker = load_checker()
+    root = isolated_marketing_root(tmp_path)
+
+    violations = checker.find_violations(root)
+
+    assert "social preview SVG is missing" in violations
+    assert "social preview PNG is missing" in violations
+
+
+def test_marketing_checker_rejects_stale_social_preview_png(tmp_path: Path) -> None:
+    checker = load_checker()
+    root = isolated_marketing_root(tmp_path)
+    assets = root / "assets"
+    assets.mkdir()
+    shutil.copy2("assets/social-preview.svg", assets / "social-preview.svg")
+    shutil.copy2("assets/social-preview.png", assets / "social-preview.png")
+    svg = assets / "social-preview.svg"
+    svg.write_bytes(svg.read_bytes() + b"\n<!-- stale source -->\n")
+
+    assert "social preview PNG source hash does not match SVG" in checker.find_violations(
+        root
+    )
+
+
+def test_social_preview_renderer_embeds_exact_svg_hash_in_png_metadata() -> None:
+    renderer = load_renderer()
+    svg_bytes = Path("assets/social-preview.svg").read_bytes()
+    png_bytes = Path("assets/social-preview.png").read_bytes()
+    source_hash = hashlib.sha256(svg_bytes).hexdigest()
+
+    tagged_png = renderer.embed_source_hash(png_bytes, source_hash)
+
+    assert renderer.source_hash_from_png(tagged_png) == source_hash
+    assert renderer.source_hash_from_png(tagged_png) != hashlib.sha256(
+        svg_bytes + b"\n<!-- different source -->\n"
+    ).hexdigest()
+
+
+def test_social_preview_renderer_pins_playwright_command() -> None:
+    renderer = load_renderer()
+
+    command = renderer.playwright_screenshot_command(
+        Path("/repository"), Path("/output/social-preview.png")
+    )
+
+    assert command[:3] == ["npx", "--yes", "playwright@1.56.1"]
+    assert "--viewport-size=1280,640" in command
 
 
 def test_pre_release_requires_reference_certification(tmp_path: Path) -> None:

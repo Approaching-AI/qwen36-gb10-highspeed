@@ -62,7 +62,7 @@
   <text x="72" y="210" fill="#f2fbff" font-size="64" font-weight="760" letter-spacing="-2.5">Qwen3.6-35B-A3B</text>
   <text x="72" y="276" fill="#c9e7ff" font-size="46" font-weight="560" letter-spacing="-1.4">on NVIDIA GB10</text>
   <text x="72" y="356" fill="#ffffff" font-size="25" font-weight="650" letter-spacing="-0.35">Full-BF16 inference at 74+ tok/s.</text>
-  <text x="72" y="404" fill="#a9c6df" font-size="16" font-weight="500">Signed · Auditable · Release certification in progress</text>
+  <text x="72" y="404" fill="#a9c6df" font-size="16" font-weight="500">Auditable · Evidence-backed · Release certification in progress</text>
 
   <g transform="translate(72 455)">
     <rect width="171" height="38" rx="19" fill="#0a2840" stroke="#38d7ee" stroke-opacity="0.52"/>
@@ -72,7 +72,7 @@
     <path d="M204 13h9v12h-9z" fill="#bd95ff"/>
     <text x="225" y="24" fill="#e3d8ff" font-size="14" font-weight="700">DGX Spark / GB10</text>
   </g>
-  <text x="72" y="544" fill="#7397b7" font-size="13" font-weight="650" letter-spacing="1.5">PRIVATE REFERENCE VALIDATED  ·  ONE-COMMAND REPRODUCTION</text>
+  <text x="72" y="544" fill="#7397b7" font-size="13" font-weight="650" letter-spacing="1.5">PRIVATE REFERENCE VALIDATED  ·  ONE-COMMAND WORKFLOW · FORMAL RELEASE PENDING</text>
 
   <g filter="url(#shadow)">
     <rect x="908" y="144" width="276" height="426" rx="22" fill="url(#panel)" stroke="#c8edff" stroke-opacity="0.30"/>
