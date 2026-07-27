@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
+import pytest
 import yaml
 
 
@@ -36,6 +37,42 @@ ROOT_PAIRS = (
 
 def fenced_code_blocks(text: str) -> list[str]:
     return re.findall(r"```[^\n]*\n(.*?)```", text, flags=re.DOTALL)
+
+
+def normalized_markdown(text: str) -> str:
+    return " ".join(text.split())
+
+
+def assert_safe_contribution_guidance(
+    english_guide: str, chinese_guide: str
+) -> None:
+    english = normalized_markdown(english_guide)
+    chinese = re.sub(r"\s+", "", chinese_guide)
+
+    assert "After a formal immutable release tag is published, run both formal profiles." in english
+    assert (
+        "and attach only manually reviewed `report.md`, `environment.json`, "
+        "and `summary.json`." in english
+    )
+    assert "正式的不可变发布tag发布后，请运行两套正式profile。" in chinese
+    assert (
+        "且仅附上经人工审阅的`report.md`、`environment.json`和"
+        "`summary.json`。" in chinese
+    )
+    assert "密钥等敏感信息" in chinese
+    assert "完整服务端日志" in chinese
+    assert not re.search(r"(?<![A-Za-z])secrets(?![A-Za-z])", chinese)
+    assert not re.search(r"(?<![A-Za-z])server logs(?![A-Za-z])", chinese)
+
+
+def assert_safe_community_guidance(english_readme: str, chinese_readme: str) -> None:
+    english = normalized_markdown(english_readme)
+    chinese = re.sub(r"\s+", "", chinese_readme)
+
+    assert "After a formal tag is published, reproduce both profiles on a GB10" in english
+    assert "正式tag发布后，在GB10上复现两套profile" in chinese
+    assert "使用候选版本专属的随机盐" in chinese
+    assert "人工确认两台物理机器相互独立" in chinese
 
 
 def assert_guide_pair(filename: str) -> tuple[str, str]:
@@ -305,8 +342,12 @@ def test_bilingual_contribution_path_is_safe_and_release_gated() -> None:
         for value in required:
             assert value in normalized_guide
 
+    english_guide = Path("CONTRIBUTING.md").read_text(encoding="utf-8")
+    chinese_guide = Path("CONTRIBUTING.zh-CN.md").read_text(encoding="utf-8")
     english_readme = Path("README.md").read_text(encoding="utf-8")
     chinese_readme = Path("README.zh-CN.md").read_text(encoding="utf-8")
+    assert_safe_contribution_guidance(english_guide, chinese_guide)
+    assert_safe_community_guidance(english_readme, chinese_readme)
     assert "[CONTRIBUTING.md](CONTRIBUTING.md)" in english_readme
     assert "[CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)" in chinese_readme
     assert "Star or watch the repository" in english_readme
@@ -315,6 +356,54 @@ def test_bilingual_contribution_path_is_safe_and_release_gated() -> None:
     assert "](.github/ISSUE_TEMPLATE/reproduction-zh-CN.yml)" in chinese_readme
     assert "未来正式 tag 的命令" in chinese_readme
     assert "`STABLE_RELEASE` 仍为 `UNRELEASED` 时不能运行" in chinese_readme
+
+
+def test_contribution_contract_helpers_reject_unsafe_mutations() -> None:
+    english_guide = Path("CONTRIBUTING.md").read_text(encoding="utf-8")
+    chinese_guide = Path("CONTRIBUTING.zh-CN.md").read_text(encoding="utf-8")
+    english_readme = Path("README.md").read_text(encoding="utf-8")
+    chinese_readme = Path("README.zh-CN.md").read_text(encoding="utf-8")
+
+    unsafe_guides = (
+        (
+            english_guide.replace(
+                "After a formal immutable release tag is published, ", ""
+            ),
+            chinese_guide,
+        ),
+        (english_guide.replace("both formal profiles", "one formal profile"), chinese_guide),
+        (english_guide.replace("attach only manually reviewed", "attach manually reviewed"), chinese_guide),
+        (english_guide, chinese_guide.replace("且仅附上", "且附上")),
+        (english_guide, chinese_guide.replace("密钥等敏感信息", "secrets")),
+        (english_guide, chinese_guide.replace("完整服务端日志", "full server logs")),
+    )
+    for mutated_english, mutated_chinese in unsafe_guides:
+        with pytest.raises(AssertionError):
+            assert_safe_contribution_guidance(mutated_english, mutated_chinese)
+
+    unsafe_communities = (
+        (
+            english_readme.replace("After a formal tag is published, ", ""),
+            chinese_readme,
+        ),
+        (english_readme.replace("both profiles", "one profile"), chinese_readme),
+        (english_readme, chinese_readme.replace("两套 profile", "一套 profile")),
+        (
+            english_readme,
+            chinese_readme.replace(
+                "使用候选版本专属的随机盐", "按候选版本随机盐"
+            ),
+        ),
+        (
+            english_readme,
+            chinese_readme.replace(
+                "人工确认两台物理机器相互独立", "人工的独立物理机器声明"
+            ),
+        ),
+    )
+    for mutated_english, mutated_chinese in unsafe_communities:
+        with pytest.raises(AssertionError):
+            assert_safe_community_guidance(mutated_english, mutated_chinese)
 
 
 def test_private_validation_docs_define_the_unreleased_reference_workflow() -> None:

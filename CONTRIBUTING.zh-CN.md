@@ -5,7 +5,7 @@
 ## 分享复现结果
 
 正式的不可变发布 tag 发布后，请运行两套正式 profile。打开
-[复现 Issue 模板](.github/ISSUE_TEMPLATE/reproduction-zh-CN.yml)，且只附上已由人工
+[复现 Issue 模板](.github/ISSUE_TEMPLATE/reproduction-zh-CN.yml)，且仅附上经人工
 审阅的 `report.md`、`environment.json` 和 `summary.json`。
 
 ## 报告运行时问题
@@ -28,5 +28,5 @@ git diff --check
 
 ## 安全与隐私
 
-绝不上传模型权重、`.part` 文件、完整服务端日志、凭据、令牌、私有网络值、用户名、主机名、绝对路径、Shell 历史记录或未经审阅的环境转储。安全问题请通过
+绝不上传模型权重、`.part` 文件、完整服务端日志、包括凭据、令牌在内的密钥等敏感信息、私有网络值、用户名、主机名、绝对路径、Shell 历史记录或未经审阅的环境转储。安全问题请通过
 [SECURITY.md](SECURITY.md) 报告，不要提交公开 Issue。
