@@ -552,7 +552,7 @@ def _status_identity(status: os.stat_result) -> tuple[int, int]:
 def _isolate_name(
     parent_descriptor: int,
     name: str,
-) -> None:
+) -> str | None:
     for _attempt in range(100):
         isolated_name = (
             f".certification-abandoned-{secrets.token_hex(12)}"
@@ -563,13 +563,81 @@ def _isolate_name(
                 name,
                 isolated_name,
             )
-            return
+            return isolated_name
         except EvidenceError as error:
             if str(error) == "output must not already exist":
                 continue
-            return
+            return None
         except OSError:
-            return
+            return None
+    return None
+
+
+def _remove_isolated_owned_output(
+    parent_descriptor: int,
+    temporary_descriptor: int,
+    isolated_name: str,
+    protected_identities: set[tuple[int, int]],
+) -> bool:
+    try:
+        temporary_status = os.fstat(temporary_descriptor)
+        isolated_status = os.stat(
+            isolated_name,
+            dir_fd=parent_descriptor,
+            follow_symlinks=False,
+        )
+    except OSError:
+        return False
+    temporary_identity = _status_identity(temporary_status)
+    if (
+        not stat.S_ISREG(temporary_status.st_mode)
+        or not stat.S_ISREG(isolated_status.st_mode)
+        or _status_identity(isolated_status) != temporary_identity
+        or temporary_status.st_nlink != 1
+        or isolated_status.st_nlink != 1
+        or temporary_identity in protected_identities
+    ):
+        return False
+
+    isolated_descriptor: int | None = None
+    isolated_close_failed = False
+    try:
+        isolated_descriptor = os.open(
+            isolated_name,
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+            dir_fd=parent_descriptor,
+        )
+        opened_status = os.fstat(isolated_descriptor)
+        if (
+            not stat.S_ISREG(opened_status.st_mode)
+            or _status_identity(opened_status) != temporary_identity
+            or opened_status.st_nlink != 1
+        ):
+            return False
+    except OSError:
+        return False
+    finally:
+        if isolated_descriptor is not None:
+            try:
+                os.close(isolated_descriptor)
+            except OSError:
+                isolated_close_failed = True
+    if isolated_close_failed:
+        return False
+
+    # POSIX has no portable unlink-if-inode-matches primitive. Atomic
+    # isolation plus an unpredictable name narrows the accepted boundary:
+    # same-UID mutation between the checks above and unlinkat is out of
+    # scope. Any substitution visible before this point stays quarantined.
+    try:
+        _unlink_relative(parent_descriptor, isolated_name)
+    except OSError:
+        return False
+    try:
+        os.fsync(parent_descriptor)
+    except OSError:
+        pass
+    return True
 
 
 def _verify_temporary_publication_identity(
@@ -724,6 +792,28 @@ def _rename_noreplace(
     raise OSError(error_number, "atomic output publication failed")
 
 
+def _unlink_relative(
+    parent_descriptor: int,
+    name: str,
+) -> None:
+    library = ctypes.CDLL(None, use_errno=True)
+    unlink = library.unlinkat
+    unlink.argtypes = (
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+    )
+    unlink.restype = ctypes.c_int
+    result = unlink(
+        parent_descriptor,
+        os.fsencode(name),
+        0,
+    )
+    if result != 0:
+        error_number = ctypes.get_errno()
+        raise OSError(error_number, "isolated output cleanup failed")
+
+
 def _atomic_write_json(
     target: OutputTarget,
     value: dict[str, object],
@@ -735,6 +825,7 @@ def _atomic_write_json(
     ).encode("utf-8")
     parent_descriptor: int | None = None
     temporary_descriptor: int | None = None
+    cleanup_temporary_descriptor: int | None = None
     temporary_name: str | None = None
     owned_temporary_identity: tuple[int, int] | None = None
     published = False
@@ -820,22 +911,46 @@ def _atomic_write_json(
             protected_identities,
         )
         os.fsync(parent_descriptor)
+        cleanup_temporary_descriptor = os.dup(temporary_descriptor)
         _close_fd(temporary_descriptor)
         temporary_descriptor = None
         _close_fd(parent_descriptor)
         parent_descriptor = None
+        os.close(cleanup_temporary_descriptor)
+        cleanup_temporary_descriptor = None
     except (EvidenceError, OSError) as error:
+        isolated_names: list[str] = []
         if parent_descriptor is not None:
             if published:
-                _isolate_name(
+                isolated_name = _isolate_name(
                     parent_descriptor,
                     target.name,
                 )
+                if isolated_name is not None:
+                    isolated_names.append(isolated_name)
             if temporary_name is not None:
-                _isolate_name(
+                isolated_name = _isolate_name(
                     parent_descriptor,
                     temporary_name,
                 )
+                if isolated_name is not None:
+                    isolated_names.append(isolated_name)
+            validation_descriptor = (
+                temporary_descriptor
+                if temporary_descriptor is not None
+                else cleanup_temporary_descriptor
+            )
+            if validation_descriptor is not None:
+                isolated_names = [
+                    name
+                    for name in isolated_names
+                    if not _remove_isolated_owned_output(
+                        parent_descriptor,
+                        validation_descriptor,
+                        name,
+                        protected_identities,
+                    )
+                ]
             try:
                 os.fsync(parent_descriptor)
             except OSError:
@@ -845,11 +960,24 @@ def _atomic_write_json(
                 os.close(temporary_descriptor)
             except OSError:
                 pass
+        if cleanup_temporary_descriptor is not None:
+            try:
+                os.close(cleanup_temporary_descriptor)
+            except OSError:
+                pass
         if parent_descriptor is not None:
             try:
                 os.close(parent_descriptor)
             except OSError:
                 pass
+        if isolated_names:
+            if isinstance(error, EvidenceError):
+                raise EvidenceError(
+                    f"{error}; rollback entry quarantined"
+                ) from error
+            raise EvidenceError(
+                "unable to write output; rollback entry quarantined"
+            ) from error
         if isinstance(error, EvidenceError):
             raise
         raise EvidenceError("unable to write output") from error

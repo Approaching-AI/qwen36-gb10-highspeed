@@ -314,6 +314,19 @@ def _mutate_json(path: Path, mutation: Callable[[dict[str, object]], None]) -> N
     _write_json(path, value)
 
 
+def _output_artifacts(fixture: EvidenceFixture) -> list[Path]:
+    candidates = [
+        fixture.output,
+        *fixture.output.parent.glob(
+            f".{fixture.output.name}.tmp-*"
+        ),
+        *fixture.output.parent.glob(
+            ".certification-abandoned-*"
+        ),
+    ]
+    return [path for path in candidates if path.exists()]
+
+
 def test_prepare_evidence_writes_canonical_second_machine_document(
     evidence_fixture: EvidenceFixture,
 ) -> None:
@@ -1195,6 +1208,65 @@ def test_failure_never_unlinks_temporary_name_by_path(
 
     assert intercepted is False
     assert protected.read_bytes() == protected_content
+    assert _output_artifacts(fixture) == []
+
+
+def test_write_failure_leaves_no_output_or_rollback_artifact(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_write(_descriptor: int, _content: bytes) -> int:
+        raise OSError("injected write failure")
+
+    monkeypatch.setattr(os, "write", fail_write)
+
+    with pytest.raises(tool.EvidenceError, match="unable to write output"):
+        _prepare(evidence_fixture)
+
+    assert _output_artifacts(evidence_fixture) == []
+
+
+def test_publish_precondition_race_cleans_owned_temporary_file(
+    evidence_fixture: EvidenceFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = evidence_fixture
+    existing = b"concurrent destination\n"
+    original_publish = tool._rename_noreplace
+    created = False
+
+    def create_destination_then_publish(
+        parent_descriptor: int,
+        source: str,
+        destination: str,
+    ) -> None:
+        nonlocal created
+        if not created:
+            fixture.output.write_bytes(existing)
+            created = True
+        original_publish(parent_descriptor, source, destination)
+
+    monkeypatch.setattr(
+        tool,
+        "_rename_noreplace",
+        create_destination_then_publish,
+    )
+
+    with pytest.raises(tool.EvidenceError, match="must not already exist"):
+        _prepare(fixture)
+
+    assert created
+    assert fixture.output.read_bytes() == existing
+    assert not list(
+        fixture.output.parent.glob(
+            f".{fixture.output.name}.tmp-*"
+        )
+    )
+    assert not list(
+        fixture.output.parent.glob(
+            ".certification-abandoned-*"
+        )
+    )
 
 
 @pytest.mark.parametrize("failure_call", (1, 2))
@@ -1218,12 +1290,7 @@ def test_fsync_failure_leaves_no_output_or_temporary_file(
     with pytest.raises(tool.EvidenceError, match="unable to write output"):
         _prepare(evidence_fixture)
 
-    assert not evidence_fixture.output.exists()
-    assert not list(
-        evidence_fixture.output.parent.glob(
-            f".{evidence_fixture.output.name}.tmp-*"
-        )
-    )
+    assert _output_artifacts(evidence_fixture) == []
 
 
 @pytest.mark.parametrize("failure_call", (1, 2))
@@ -1247,12 +1314,7 @@ def test_close_failure_leaves_no_output_or_temporary_file(
     with pytest.raises(tool.EvidenceError, match="unable to write output"):
         _prepare(evidence_fixture)
 
-    assert not evidence_fixture.output.exists()
-    assert not list(
-        evidence_fixture.output.parent.glob(
-            f".{evidence_fixture.output.name}.tmp-*"
-        )
-    )
+    assert _output_artifacts(evidence_fixture) == []
 
 
 def test_cli_parse_error_does_not_leak_artifact_contents(
