@@ -2,6 +2,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
+import pytest
 import yaml
 
 
@@ -9,6 +10,12 @@ def load_compose(profile: str) -> dict[str, object]:
     return yaml.safe_load(
         Path(f"profiles/{profile}/compose.yaml").read_text(encoding="utf-8")
     )
+
+
+def assert_certified_triton_moe_backend(values: list[str]) -> None:
+    assert values.count("--moe-runner-backend") == 1
+    index = values.index("--moe-runner-backend")
+    assert values[index + 1] == "triton_kernel"
 
 
 def test_dockerfile_uses_digest_supplied_base_and_never_downloads_models() -> None:
@@ -104,5 +111,16 @@ def test_v1_bf16_profiles_keep_the_certified_triton_moe_backend() -> None:
         profile_args = profile["arguments"]
         compose_args = compose["services"]["server"]["command"]
         for values in (profile_args, compose_args):
-            index = values.index("--moe-runner-backend")
-            assert values[index + 1] == "triton_kernel"
+            assert_certified_triton_moe_backend(values)
+
+
+def test_certified_triton_moe_backend_rejects_conflicting_duplicate_flags() -> None:
+    values = [
+        "--moe-runner-backend",
+        "triton_kernel",
+        "--moe-runner-backend",
+        "nvfp4",
+    ]
+
+    with pytest.raises(AssertionError):
+        assert_certified_triton_moe_backend(values)
