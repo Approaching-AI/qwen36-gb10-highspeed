@@ -13,8 +13,14 @@ def load_compose(profile: str) -> dict[str, object]:
 
 
 def assert_certified_triton_moe_backend(values: list[str]) -> None:
-    assert values.count("--moe-runner-backend") == 1
+    flag = "--moe-runner-backend"
+    declarations = [
+        value for value in values if value == flag or value.startswith(f"{flag}=")
+    ]
+    assert len(declarations) == 1
+    assert declarations[0] == flag
     index = values.index("--moe-runner-backend")
+    assert index + 1 < len(values)
     assert values[index + 1] == "triton_kernel"
 
 
@@ -114,13 +120,25 @@ def test_v1_bf16_profiles_keep_the_certified_triton_moe_backend() -> None:
             assert_certified_triton_moe_backend(values)
 
 
-def test_certified_triton_moe_backend_rejects_conflicting_duplicate_flags() -> None:
-    values = [
-        "--moe-runner-backend",
-        "triton_kernel",
-        "--moe-runner-backend",
-        "nvfp4",
-    ]
-
+@pytest.mark.parametrize(
+    "values",
+    [
+        [
+            "--moe-runner-backend",
+            "triton_kernel",
+            "--moe-runner-backend",
+            "nvfp4",
+        ],
+        [
+            "--moe-runner-backend",
+            "triton_kernel",
+            "--moe-runner-backend=nvfp4",
+        ],
+        ["--moe-runner-backend=triton_kernel"],
+    ],
+)
+def test_certified_triton_moe_backend_rejects_alternate_declarations(
+    values: list[str],
+) -> None:
     with pytest.raises(AssertionError):
         assert_certified_triton_moe_backend(values)
