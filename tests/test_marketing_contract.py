@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import shutil
+import struct
 import sys
 
 import yaml
@@ -15,6 +17,34 @@ def load_checker():
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def isolated_marketing_root(tmp_path: Path) -> Path:
+    root = tmp_path / "repository"
+    manifest_path = root / "marketing/repository.yaml"
+    manifest_path.parent.mkdir(parents=True)
+    shutil.copy2("marketing/repository.yaml", manifest_path)
+    for readme in ("README.md", "README.zh-CN.md"):
+        shutil.copy2(readme, root / readme)
+    candidate = Path(
+        "validation/private-reference/20260714T134918Z-eb706d230c41/candidate.json"
+    )
+    candidate_copy = root / candidate
+    candidate_copy.parent.mkdir(parents=True)
+    shutil.copy2(candidate, candidate_copy)
+    return root
+
+
+def load_manifest(root: Path) -> dict[str, object]:
+    return yaml.safe_load(
+        (root / "marketing/repository.yaml").read_text(encoding="utf-8")
+    )
+
+
+def write_manifest(root: Path, manifest: dict[str, object]) -> None:
+    (root / "marketing/repository.yaml").write_text(
+        yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8"
+    )
 
 
 def test_marketing_manifest_is_valid() -> None:
@@ -50,3 +80,91 @@ def test_topics_cover_model_hardware_and_runtime() -> None:
         "reproducible-benchmark",
         "arm64",
     } <= topics
+
+
+def test_social_preview_dimensions_are_fixed_by_contract(tmp_path: Path) -> None:
+    checker = load_checker()
+    root = isolated_marketing_root(tmp_path)
+    manifest = load_manifest(root)
+    social_preview = manifest["social_preview"]
+    assert isinstance(social_preview, dict)
+    social_preview["width"] = 1200
+    write_manifest(root, manifest)
+
+    assert "social preview dimensions must be 1280x640" in checker.find_violations(root)
+
+
+def test_social_preview_png_uses_fixed_dimensions(tmp_path: Path) -> None:
+    checker = load_checker()
+    root = isolated_marketing_root(tmp_path)
+    manifest = load_manifest(root)
+    social_preview = manifest["social_preview"]
+    assert isinstance(social_preview, dict)
+    social_preview["width"] = 1
+    social_preview["height"] = 1
+    write_manifest(root, manifest)
+    image = root / "assets/social-preview.png"
+    image.parent.mkdir()
+    image.write_bytes(
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", 1, 1)
+    )
+
+    violations = checker.find_violations(root)
+    assert "social preview dimensions must be 1280x640" in violations
+    assert "social preview PNG must be 1280x640" in violations
+
+
+def test_pre_release_requires_reference_certification(tmp_path: Path) -> None:
+    checker = load_checker()
+    root = isolated_marketing_root(tmp_path)
+    manifest = load_manifest(root)
+    reference = manifest["reference"]
+    assert isinstance(reference, dict)
+    reference["certification_level"] = "UNVALIDATED"
+    write_manifest(root, manifest)
+
+    assert "pre-release reference certification is not validated" in checker.find_violations(root)
+
+
+def test_description_and_topics_must_be_canonical(tmp_path: Path) -> None:
+    checker = load_checker()
+    root = isolated_marketing_root(tmp_path)
+    manifest = load_manifest(root)
+    manifest["description"] = "Reproducible Qwen3.6-35B-A3B on NVIDIA GB10."
+    manifest["topics"] = ["qwen3-6", "extra-topic"]
+    write_manifest(root, manifest)
+
+    violations = checker.find_violations(root)
+    assert "description is not canonical" in violations
+    assert "topics are not canonical" in violations
+
+
+def test_readme_h1_must_contain_full_model_name(tmp_path: Path) -> None:
+    checker = load_checker()
+    root = isolated_marketing_root(tmp_path)
+    readme = root / "README.md"
+    readme.write_text(
+        "Qwen3.6-35B-A3B is described here.\n\n# NVIDIA GB10 inference\n",
+        encoding="utf-8",
+    )
+
+    assert "README.md does not lead with the full model name" in checker.find_violations(root)
+
+
+def test_manifest_paths_must_be_safe_repository_relative(tmp_path: Path) -> None:
+    checker = load_checker()
+    root = isolated_marketing_root(tmp_path)
+    manifest = load_manifest(root)
+    reference = manifest["reference"]
+    social_preview = manifest["social_preview"]
+    assert isinstance(reference, dict)
+    assert isinstance(social_preview, dict)
+    reference["candidate"] = "../candidate.json"
+    social_preview["source"] = "/tmp/social-preview.svg"
+    social_preview["image"] = "assets/../social-preview.png"
+    write_manifest(root, manifest)
+
+    violations = checker.find_violations(root)
+    assert "reference candidate path must be repository-relative" in violations
+    assert "social preview source path must be repository-relative" in violations
+    assert "social preview image path must be repository-relative" in violations

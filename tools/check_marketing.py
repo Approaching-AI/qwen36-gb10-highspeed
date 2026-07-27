@@ -24,6 +24,25 @@ MANIFEST_FIELDS = {
     "social_preview",
 }
 MEDIAN_FIELDS = ("decode_tps", "prefill_tps", "ttft_ms")
+CANONICAL_DESCRIPTION = (
+    "Reproducible full-BF16 Qwen3.6-35B-A3B inference on NVIDIA GB10 / "
+    "DGX Spark, powered by tuned SGLang and DFlash."
+)
+CANONICAL_TOPICS = [
+    "qwen3-6",
+    "qwen",
+    "dgx-spark",
+    "nvidia-gb10",
+    "sglang",
+    "speculative-decoding",
+    "dflash",
+    "local-llm",
+    "llm-inference",
+    "reproducible-benchmark",
+    "arm64",
+    "benchmark",
+]
+SOCIAL_PREVIEW_SIZE = (1280, 640)
 
 
 def _png_size(path: Path) -> tuple[int, int]:
@@ -89,6 +108,20 @@ def _svg_is_canonical(path: Path) -> bool:
     )
 
 
+def _safe_repository_path(root: Path, value: object) -> Path | None:
+    if not isinstance(value, str) or not value:
+        return None
+    path = Path(value)
+    if path.is_absolute() or ".." in path.parts:
+        return None
+    resolved = (root / path).resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError:
+        return None
+    return resolved
+
+
 def find_violations(root: Path) -> list[str]:
     root = root.resolve()
     manifest_path = root / "marketing/repository.yaml"
@@ -113,6 +146,8 @@ def find_violations(root: Path) -> list[str]:
         violations.append("marketing precision must be BF16")
 
     description = manifest["description"]
+    if description != CANONICAL_DESCRIPTION:
+        violations.append("description is not canonical")
     for value in ("Qwen3.6-35B-A3B", "NVIDIA GB10", "DGX Spark", "SGLang", "DFlash"):
         if not isinstance(description, str) or value not in description:
             violations.append(f"description is missing {value}")
@@ -124,6 +159,8 @@ def find_violations(root: Path) -> list[str]:
         or len(topics) != len(set(topics))
     ):
         violations.append("topics must be unique lowercase GitHub topics")
+    if topics != CANONICAL_TOPICS:
+        violations.append("topics are not canonical")
 
     state = manifest["state"]
     if state == "pre-release":
@@ -131,12 +168,22 @@ def find_violations(root: Path) -> list[str]:
             violations.append("pre-release marketing must remain UNRELEASED")
 
         reference = manifest["reference"]
+        if (
+            not isinstance(reference, dict)
+            or reference.get("certification_level") != "PRIVATE_REFERENCE_VALIDATED"
+        ):
+            violations.append("pre-release reference certification is not validated")
         candidate: object = None
-        if isinstance(reference, dict) and isinstance(reference.get("candidate"), str):
+        candidate_path = (
+            _safe_repository_path(root, reference.get("candidate"))
+            if isinstance(reference, dict)
+            else None
+        )
+        if candidate_path is None:
+            violations.append("reference candidate path must be repository-relative")
+        else:
             try:
-                candidate = json.loads(
-                    (root / reference["candidate"]).read_text(encoding="utf-8")
-                )
+                candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 pass
         if not isinstance(candidate, dict) or candidate.get("status") != "PRIVATE_REFERENCE_VALIDATED":
@@ -159,27 +206,32 @@ def find_violations(root: Path) -> list[str]:
             lead = (root / readme).read_text(encoding="utf-8")[:1200]
         except OSError:
             lead = ""
-        if "Qwen3.6-35B-A3B" not in lead:
+        first_h1 = next(
+            (line for line in lead.splitlines() if line.startswith("# ")), ""
+        )
+        if "Qwen3.6-35B-A3B" not in lead or "Qwen3.6-35B-A3B" not in first_h1:
             violations.append(f"{readme} does not lead with the full model name")
 
     social_preview = manifest["social_preview"]
     if not isinstance(social_preview, dict):
         social_preview = {}
-    source = social_preview.get("source")
-    if isinstance(source, str):
-        svg_path = root / source
-        if svg_path.exists() and not _svg_is_canonical(svg_path):
-            violations.append("social preview SVG has wrong size or model name")
-    image = social_preview.get("image")
-    if isinstance(image, str):
-        png_path = root / image
-        if png_path.exists():
-            try:
-                png_size = _png_size(png_path)
-            except ValueError:
-                png_size = None
-            if png_size != (social_preview.get("width"), social_preview.get("height")):
-                violations.append("social preview PNG must be 1280x640")
+    if (social_preview.get("width"), social_preview.get("height")) != SOCIAL_PREVIEW_SIZE:
+        violations.append("social preview dimensions must be 1280x640")
+    svg_path = _safe_repository_path(root, social_preview.get("source"))
+    if svg_path is None:
+        violations.append("social preview source path must be repository-relative")
+    elif svg_path.exists() and not _svg_is_canonical(svg_path):
+        violations.append("social preview SVG has wrong size or model name")
+    png_path = _safe_repository_path(root, social_preview.get("image"))
+    if png_path is None:
+        violations.append("social preview image path must be repository-relative")
+    elif png_path.exists():
+        try:
+            png_size = _png_size(png_path)
+        except ValueError:
+            png_size = None
+        if png_size != SOCIAL_PREVIEW_SIZE:
+            violations.append("social preview PNG must be 1280x640")
 
     return violations
 
