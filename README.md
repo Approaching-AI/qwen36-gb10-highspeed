@@ -20,7 +20,10 @@ FlashInfer attention.
 
 These are three-round medians from the public reference candidate on one GB10,
 not yet the final two-machine release claim. Inspect the
-[raw candidate evidence](validation/private-reference/20260714T134918Z-eb706d230c41/report.md).
+[candidate summary](validation/private-reference/20260714T134918Z-eb706d230c41/report.md)
+and the round-level [cache-on cold-cache evidence](validation/private-reference/20260714T134918Z-eb706d230c41/cache-on/raw-results.json),
+[cache-on primed-prefix evidence](validation/private-reference/20260714T134918Z-eb706d230c41/cache-on/cache-hit-raw.json),
+and [cache-off cold-request evidence](validation/private-reference/20260714T134918Z-eb706d230c41/cache-off/raw-results.json).
 The final README values will be checked against `releases/v1.0.0/release-lock.yaml`.
 
 ## Quick Start

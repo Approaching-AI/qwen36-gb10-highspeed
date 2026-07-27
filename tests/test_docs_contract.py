@@ -421,25 +421,53 @@ def test_preflight_docs_bind_check_host_to_model_filesystem() -> None:
 
 def test_readme_leads_with_marketing_and_trust_sections() -> None:
     readme = Path("README.md").read_text(encoding="utf-8")
-    headings = (
-        "# Qwen3.6-35B-A3B on NVIDIA GB10",
-        "## Reference Performance",
-        "## Quick Start",
-        "## Why This Exists",
-        "## What the Release Locks",
-        "## Reproduction Standard",
-        "## Community",
-        "## Documentation",
+    assert readme.startswith(
+        "[English](README.md) | [简体中文](README.zh-CN.md)\n\n"
+        "# Qwen3.6-35B-A3B on NVIDIA GB10\n"
     )
-    positions = [readme.index(value) for value in headings]
-    assert positions == sorted(positions)
+    assert re.findall(r"^## (.+)$", readme, flags=re.MULTILINE) == [
+        "Reference Performance",
+        "Quick Start",
+        "Why This Exists",
+        "What the Release Locks",
+        "Reproduction Standard",
+        "Community",
+        "Documentation",
+    ]
     opening = readme[:2200]
     for value in (
-        "Qwen3.6-35B-A3B-DFlash",
-        "BF16",
-        "74.6",
-        "4,263",
         "PRIVATE_REFERENCE_VALIDATED",
         "UNRELEASED",
+        "signed image",
+        "independent Test15",
+        "v1.0.0",
+        "Qwen3.6-35B-A3B",
+        "Qwen3.6-35B-A3B-DFlash",
+        "BF16",
+        "SGLang",
+        "FlashInfer",
     ):
         assert value in opening
+    for row in (
+        "| `cache-on` | cold-cache core workload | 24.82 s | 4,263 tok/s | **74.6 tok/s** |",
+        "| `cache-on-hit` | primed-prefix supplemental workload | 7.90 s | 8,295 tok/s | **73.8 tok/s** |",
+        "| `cache-off` | uncached cold requests | 25.06 s | 4,226 tok/s | **74.1 tok/s** |",
+    ):
+        assert row in readme
+    assert "one GB10" in readme
+    assert "not yet the final two-machine release claim" in readme
+    assert "[candidate summary](validation/private-reference/20260714T134918Z-eb706d230c41/report.md)" in readme
+    for path in (
+        "validation/private-reference/20260714T134918Z-eb706d230c41/cache-on/raw-results.json",
+        "validation/private-reference/20260714T134918Z-eb706d230c41/cache-on/cache-hit-raw.json",
+        "validation/private-reference/20260714T134918Z-eb706d230c41/cache-off/raw-results.json",
+    ):
+        assert path in readme
+    assert fenced_code_blocks(readme)[0] == (
+        "git clone https://github.com/Approaching-AI/qwen36-gb10-highspeed.git\n"
+        "cd qwen36-gb10-highspeed\n"
+        "export QWEN36_POWER_SUPPLY_ATTESTED=1\n"
+        "./reproduce.sh cache-on --verify\n"
+        "./reproduce.sh cache-off --verify\n"
+    )
+    assert "Star or watch the repository" in readme
