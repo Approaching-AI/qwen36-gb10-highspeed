@@ -417,3 +417,29 @@ def test_preflight_docs_bind_check_host_to_model_filesystem() -> None:
         )
         assert "qwen36-repro check-host --model-root" in reproduction
         assert "qwen36-repro check-host --model-root" in troubleshooting
+
+
+def test_readme_leads_with_marketing_and_trust_sections() -> None:
+    readme = Path("README.md").read_text(encoding="utf-8")
+    headings = (
+        "# Qwen3.6-35B-A3B on NVIDIA GB10",
+        "## Reference Performance",
+        "## Quick Start",
+        "## Why This Exists",
+        "## What the Release Locks",
+        "## Reproduction Standard",
+        "## Community",
+        "## Documentation",
+    )
+    positions = [readme.index(value) for value in headings]
+    assert positions == sorted(positions)
+    opening = readme[:2200]
+    for value in (
+        "Qwen3.6-35B-A3B-DFlash",
+        "BF16",
+        "74.6",
+        "4,263",
+        "PRIVATE_REFERENCE_VALIDATED",
+        "UNRELEASED",
+    ):
+        assert value in opening

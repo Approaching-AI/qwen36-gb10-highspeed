@@ -2,33 +2,32 @@
 
 # Qwen3.6-35B-A3B on NVIDIA GB10
 
-This repository turns two machine-optimized SGLang inference configurations into an auditable, downloadable delivery with repeatable acceptance:
+> **Release certification in progress.** The current public reference candidate is
+> `PRIVATE_REFERENCE_VALIDATED`; `STABLE_RELEASE` remains `UNRELEASED` until the
+> signed image and independent Test15 reproduction are bound into `v1.0.0`.
 
-- `cache-on`: enables Radix Cache for services that reuse prefixes; its baseline comes from R5ax.
-- `cache-off`: disables Radix Cache for uncached cold requests; its baseline comes from R5ee.
+Full-BF16 Qwen3.6-35B-A3B inference for NVIDIA GB10 and DGX Spark, powered by
+a tuned SGLang runtime, Qwen3.6-35B-A3B-DFlash speculative decoding, and
+FlashInfer attention.
 
-Both profiles use Qwen3.6-35B-A3B BF16, DFlash speculative decoding, FlashInfer attention, and a customized Triton/SGLang runtime. Formal performance numbers are locked by each release's `release-lock.yaml` rather than copied into this README, so documentation cannot silently retain stale values after code, image, or baseline changes.
+## Reference Performance
 
-## Delivery Boundary
+| Profile | Cache semantics | TTFT | Prefill | Decode |
+| --- | --- | ---: | ---: | ---: |
+| `cache-on` | cold-cache core workload | 24.82 s | 4,263 tok/s | **74.6 tok/s** |
+| `cache-on-hit` | primed-prefix supplemental workload | 7.90 s | 8,295 tok/s | **73.8 tok/s** |
+| `cache-off` | uncached cold requests | 25.06 s | 4,226 tok/s | **74.1 tok/s** |
 
-The official reproduction target covers only `NVIDIA GB10` on Linux `ARM64`, including a DGX Spark of the same specification. Other GPUs, drivers, kernels, firmware, or power conditions may run in compatibility mode but cannot produce a strict reproduction result.
-
-Model weights are not included in the image or Git repository. The host downloads the main-model and DFlash weights from pinned revisions, verifies every file, and mounts both directories read-only. Keeping model weights outside the image allows the runtime to be audited, upgraded, and signed independently and avoids redistributing approximately 68 GiB of weights.
-
-Locked runtime-required model files total `72,874,798,157` bytes (approximately 67.87 GiB):
-
-- Qwen3.6-35B-A3B: 71,926,788,304 bytes.
-- Qwen3.6-35B-A3B-DFlash: 948,009,853 bytes.
-
-Strict preflight requires at least 160,000,000,000 bytes free on the filesystem containing the model root for weights, resumable-download temporary files, the runtime image, and results.
+These are three-round medians from the public reference candidate on one GB10,
+not yet the final two-machine release claim. Inspect the
+[raw candidate evidence](validation/private-reference/20260714T134918Z-eb706d230c41/report.md).
+The final README values will be checked against `releases/v1.0.0/release-lock.yaml`.
 
 ## Quick Start
 
-Prerequisites are Python 3.11+, Docker Engine, Docker Compose v2, NVIDIA Container Toolkit (including `nvidia-container-cli`), `nvidia-smi`, and Cosign. The executing user must be able to access the Docker daemon. Before a strict test, stop other GPU workloads, use the NVIDIA-supplied 240W power adapter, and satisfy the driver, CUDA compatibility, firmware, and kernel constraints in the release. DGX Spark has unified memory, so preflight validates `/proc/meminfo` and does not treat `Memory-Usage: Not Supported` from `nvidia-smi` as a fault; NVIDIA lists this as [expected behavior](https://docs.nvidia.com/dgx/dgx-spark/known-issues.html#nvidia-smi-reports-memory-usage-not-supported).
-
-The strict environment report also contains a device identity commitment computed with a candidate-specific random salt. It distinguishes whether two certification runs came from different Linux machine identities without writing raw `/etc/machine-id` into the report. Formal two-machine certification requires both different commitments and a human attestation of independent physical machines because an ordinary software report is not hardware remote attestation.
-
-The repository remains private while the first reference machine is validated. After publication it will retain the fixed HTTPS address below. These commands apply only to a published formal tag. If `STABLE_RELEASE` contains `UNRELEASED`, two-machine certification or release approval is incomplete, and the repository will not present a nonexistent `v1.0.0` as usable.
+The commands below become certifiable when `STABLE_RELEASE` names a formal tag.
+Until then, Star or watch the repository and inspect the build and benchmark
+methodology.
 
 ```bash
 git clone https://github.com/Approaching-AI/qwen36-gb10-highspeed.git
@@ -38,7 +37,62 @@ export QWEN36_POWER_SUPPLY_ATTESTED=1
 ./reproduce.sh cache-off --verify
 ```
 
-By default, `--source auto` tries Hugging Face first and falls back to ModelScope. You can also select a source explicitly:
+## Why This Exists
+
+Running a model on GB10 is not the same as reproducing a tuned result. This
+project locks the runtime, model files, profile arguments, workload, host
+constraints, and raw evidence so another GB10 can test the same delivery.
+
+## What the Release Locks
+
+The official reproduction target covers only `NVIDIA GB10` on Linux `ARM64`,
+including a DGX Spark of the same specification. Other GPUs, drivers, kernels,
+firmware, or power conditions may run in compatibility mode but cannot produce
+a strict reproduction result.
+
+Model weights are not included in the image or Git repository. The host
+downloads the main-model and DFlash weights from pinned revisions, verifies
+every file, and mounts both directories read-only. Keeping model weights
+outside the image allows the runtime to be audited, upgraded, and signed
+independently and avoids redistributing approximately 68 GiB of weights.
+
+Locked runtime-required model files total `72,874,798,157` bytes
+(approximately 67.87 GiB):
+
+- Qwen3.6-35B-A3B: 71,926,788,304 bytes.
+- Qwen3.6-35B-A3B-DFlash: 948,009,853 bytes.
+
+Strict preflight requires at least 160,000,000,000 bytes free on the filesystem
+containing the model root for weights, resumable-download temporary files, the
+runtime image, and results. A formal `release-lock.yaml` also binds the Git
+commit, model revisions and per-file hashes, profile and workload, reference
+results, immutable image digest, Cosign identity, SBOM, and build provenance.
+The public candidate does not yet supply that final signed release contract.
+
+## Reproduction Standard
+
+### Prerequisites
+
+Install Python 3.11+, Docker Engine, Docker Compose v2, NVIDIA Container
+Toolkit (including `nvidia-container-cli`), `nvidia-smi`, and Cosign. The
+executing user must be able to access the Docker daemon. Before a strict test,
+stop other GPU workloads, use the NVIDIA-supplied 240W power adapter, and
+satisfy the release-locked driver, CUDA compatibility, firmware, and kernel
+constraints. DGX Spark has unified memory, so preflight validates
+`/proc/meminfo` and does not treat `Memory-Usage: Not Supported` from
+`nvidia-smi` as a fault; NVIDIA lists this as [expected behavior](https://docs.nvidia.com/dgx/dgx-spark/known-issues.html#nvidia-smi-reports-memory-usage-not-supported).
+
+The strict environment report contains a device identity commitment computed
+with a candidate-specific random salt. It distinguishes whether two
+certification runs came from different Linux machine identities without writing
+raw `/etc/machine-id` into the report. Formal two-machine certification requires
+both different commitments and a human attestation of independent physical
+machines because an ordinary software report is not hardware remote attestation.
+
+### Sources and execution
+
+By default, `--source auto` tries Hugging Face first and falls back to
+ModelScope. You can also select a source explicitly:
 
 ```bash
 ./reproduce.sh cache-on --source auto --verify
@@ -46,9 +100,19 @@ By default, `--source auto` tries Hugging Face first and falls back to ModelScop
 ./reproduce.sh cache-on --source modelscope --verify
 ```
 
-The first run creates a local Python environment, downloads and verifies models, verifies the image signature, pulls the image by digest, starts the service, and runs three benchmark rounds. See the [Complete Reproduction Guide](docs/en/reproduction.md).
+The first run creates a local Python environment, downloads and verifies
+models, verifies the image signature, pulls the image by digest, starts the
+service, and runs three benchmark rounds. See the [Complete Reproduction Guide](docs/en/reproduction.md)
+for the complete workflow and [Troubleshooting](docs/en/troubleshooting.md) for
+host checks and image-verification failures.
 
-## Profile Differences
+### Profiles
+
+`cache-on` enables Radix Cache for services that reuse prefixes; its baseline
+comes from R5ax. `cache-off` disables Radix Cache for uncached cold requests;
+its baseline comes from R5ee. Both profiles use Qwen3.6-35B-A3B BF16, DFlash
+speculative decoding, FlashInfer attention, and a customized Triton/SGLang
+runtime.
 
 | Setting | `cache-on` | `cache-off` |
 | --- | --- | --- |
@@ -60,28 +124,52 @@ The first run creates a local Python environment, downloads and verifies models,
 | chunk/max prefill tokens | 32768 / 32768 | 32768 / 32768 |
 | CUDA Graph batch sizes | 1, 2, 4 | 1, 2, 4 |
 
-The complete auditable arguments are in the [`cache-on` profile](profiles/cache-on/profile.yaml) and [`cache-off` profile](profiles/cache-off/profile.yaml). Runtime sources and patch hashes are recorded in [container/source-manifest.txt](container/source-manifest.txt).
+The complete auditable arguments are in the [`cache-on` profile](profiles/cache-on/profile.yaml)
+and [`cache-off` profile](profiles/cache-off/profile.yaml). Runtime sources and
+patch hashes are recorded in [container/source-manifest.txt](container/source-manifest.txt).
 
-## Acceptance Outcomes
+### Outcomes
 
-Both profiles use a `cold-cache` core workload. TTFT, Prefill, and Decode are each reduced to a three-round median. Every across-round CV must be no greater than 3%, and all three metrics must be within ±5% of the signed reference.
+Both profiles use a `cold-cache` core workload. TTFT, Prefill, and Decode are
+each reduced to a three-round median. Every across-round CV must be no greater
+than 3%, and all three metrics must be within ±5% of the signed reference.
 
 A run has exactly one of these outcomes:
 
 - `REPRODUCED`: all three metrics are within ±5% and stability is valid.
-- `PERFORMANCE_PASS_BASELINE_DIVERGENCE`: performance did not regress, but at least one metric is more than 5% better than baseline and requires an environment or timing audit.
-- `NOT_REPRODUCED`: at least one metric is below its acceptance threshold, or execution failed.
-- `INVALID_RUN`: at least one across-round CV exceeds 3%, preventing noise from being mislabeled as a performance failure.
-- `COMPATIBILITY_RUN`: the hardware or software fingerprint is not the strict target environment.
+- `PERFORMANCE_PASS_BASELINE_DIVERGENCE`: performance did not regress, but at
+  least one metric is more than 5% better than baseline and requires an
+  environment or timing audit.
+- `NOT_REPRODUCED`: at least one metric is below its acceptance threshold, or
+  execution failed.
+- `INVALID_RUN`: at least one across-round CV exceeds 3%, preventing noise from
+  being mislabeled as a performance failure.
+- `COMPATIBILITY_RUN`: the hardware or software fingerprint is not the strict
+  target environment.
 
 A formal release has two additional machine-certification levels:
 
-- `REFERENCE_VALIDATED`: validated from a clean environment on the original optimized GB10.
-- `REPRODUCED_ON_SECOND_GB10`: passed again on a second independent GB10 of the same specification. Only this level supports a claim of reproducibility on equivalent hardware.
+- `REFERENCE_VALIDATED`: validated from a clean environment on the original
+  optimized GB10.
+- `REPRODUCED_ON_SECOND_GB10`: passed again on a second independent GB10 of the
+  same specification. Only this level supports a claim of reproducibility on
+  equivalent hardware.
 
-The two-machine gate combines distinct salted device identity commitments, independent raw results, and human confirmation by the publisher. It is not presented as TPM-level physical-device proof.
+The two-machine gate combines distinct salted device identity commitments,
+independent raw results, and human confirmation by the publisher. It is not
+presented as TPM-level physical-device proof. Candidate builds are explicitly
+labeled `CANDIDATE` and cannot impersonate either certification level. See
+[Benchmark Methodology](docs/en/benchmark-methodology.md) for formulas, cache
+semantics, and statistical rules.
 
-Candidate builds are explicitly labeled `CANDIDATE` and cannot impersonate either certification level. See [Benchmark Methodology](docs/en/benchmark-methodology.md) for formulas, cache semantics, and statistical rules.
+## Community
+
+Certification is still in progress, so the primary way to follow the project is
+to Star or watch the repository. You can inspect the evidence, prepare a strict
+GB10 reproduction when a formal tag is published, and share only reviewed,
+sanitized results through the [reproduction Issue template](.github/ISSUE_TEMPLATE/reproduction.yml).
+Never attach model weights, secrets, full server logs, private network details,
+credentials, or unreviewed environment dumps.
 
 ## Documentation
 
@@ -94,4 +182,7 @@ Candidate builds are explicitly labeled `CANDIDATE` and cannot impersonate eithe
 - [Third-Party License Inventory](docs/en/licenses.md)
 - [Security Policy](SECURITY.md)
 
-Project-owned control-plane code is licensed under the [Apache License 2.0](LICENSE). Models, the base image, and third-party components remain subject to their respective terms. Read the [Third-Party License Inventory](docs/en/licenses.md) before downloading or using them.
+Project-owned control-plane code is licensed under the [Apache License 2.0](LICENSE).
+Models, the base image, and third-party components remain subject to their
+respective terms. Read the [Third-Party License Inventory](docs/en/licenses.md)
+before downloading or using them.
