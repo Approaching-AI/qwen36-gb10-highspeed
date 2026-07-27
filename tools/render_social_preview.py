@@ -9,6 +9,7 @@ import zlib
 
 
 PLAYWRIGHT_VERSION = "1.56.1"
+PLAYWRIGHT_PACKAGE = f"playwright@{PLAYWRIGHT_VERSION}"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 SOURCE_HASH_KEYWORD = "social-preview-source-sha256"
 SOCIAL_PREVIEW_SIZE = (1280, 640)
@@ -85,7 +86,7 @@ def playwright_screenshot_command(root: Path, output: Path) -> list[str]:
     return [
         "npx",
         "--yes",
-        f"playwright@{PLAYWRIGHT_VERSION}",
+        PLAYWRIGHT_PACKAGE,
         "screenshot",
         f"--viewport-size={width},{height}",
         source,
@@ -93,11 +94,19 @@ def playwright_screenshot_command(root: Path, output: Path) -> list[str]:
     ]
 
 
+def playwright_render_commands(root: Path, output: Path) -> list[list[str]]:
+    return [
+        ["npx", "--yes", PLAYWRIGHT_PACKAGE, "install", "chromium"],
+        playwright_screenshot_command(root, output),
+    ]
+
+
 def render_social_preview(root: Path, output: Path) -> None:
     root = root.resolve()
     source = root / "assets/social-preview.svg"
     output.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(playwright_screenshot_command(root, output), check=True, cwd=root)
+    for command in playwright_render_commands(root, output):
+        subprocess.run(command, check=True, cwd=root)
     output.write_bytes(
         embed_source_hash(
             output.read_bytes(), hashlib.sha256(source.read_bytes()).hexdigest()

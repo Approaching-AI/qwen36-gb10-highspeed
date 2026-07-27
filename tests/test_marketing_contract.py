@@ -182,15 +182,25 @@ def test_social_preview_renderer_embeds_exact_svg_hash_in_png_metadata() -> None
     ).hexdigest()
 
 
-def test_social_preview_renderer_pins_playwright_command() -> None:
+def test_social_preview_renderer_bootstraps_pinned_browser_before_screenshot() -> None:
     renderer = load_renderer()
 
-    command = renderer.playwright_screenshot_command(
+    commands = renderer.playwright_render_commands(
         Path("/repository"), Path("/output/social-preview.png")
     )
 
-    assert command[:3] == ["npx", "--yes", "playwright@1.56.1"]
-    assert "--viewport-size=1280,640" in command
+    assert commands == [
+        ["npx", "--yes", "playwright@1.56.1", "install", "chromium"],
+        [
+            "npx",
+            "--yes",
+            "playwright@1.56.1",
+            "screenshot",
+            "--viewport-size=1280,640",
+            "file:///repository/assets/social-preview.svg",
+            "/output/social-preview.png",
+        ],
+    ]
 
 
 def test_pre_release_requires_reference_certification(tmp_path: Path) -> None:
