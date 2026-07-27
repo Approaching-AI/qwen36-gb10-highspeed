@@ -487,3 +487,69 @@ def test_readme_leads_with_marketing_and_trust_sections() -> None:
     )
     assert "Star or watch the repository" in readme
     assert "cannot run while `STABLE_RELEASE` is `UNRELEASED`" in readme
+
+
+def test_chinese_readme_matches_marketing_facts_and_commands() -> None:
+    readme = Path("README.zh-CN.md").read_text(encoding="utf-8")
+    english = Path("README.md").read_text(encoding="utf-8")
+    manifest = yaml.safe_load(
+        Path("marketing/repository.yaml").read_text(encoding="utf-8")
+    )
+    assert isinstance(manifest, dict)
+    reference = manifest["reference"]
+    assert isinstance(reference, dict)
+
+    assert readme.startswith(
+        "[English](README.md) | [简体中文](README.zh-CN.md)\n\n"
+        "# Qwen3.6-35B-A3B on NVIDIA GB10\n"
+    )
+    assert re.findall(r"^## (.+)$", readme, flags=re.MULTILINE) == [
+        "参考性能",
+        "快速开始",
+        "为什么做这个项目",
+        "正式版本锁定什么",
+        "复现标准",
+        "社区参与",
+        "文档",
+    ]
+    assert fenced_code_blocks(readme)[0] == fenced_code_blocks(english)[0]
+
+    opening = readme[:2200]
+    for value in (
+        "Qwen3.6-35B-A3B-DFlash",
+        "BF16",
+        "PRIVATE_REFERENCE_VALIDATED",
+        "UNRELEASED",
+        "签名镜像",
+        "Test15",
+        "v1.0.0",
+        "SGLang",
+        "FlashInfer",
+        "单台 GB10",
+        "最终双机结论",
+    ):
+        assert value in opening
+
+    for profile, key, semantics in (
+        ("cache-on", "cache_on", "冷缓存核心 workload"),
+        ("cache-on-hit", "cache_on_hit", "已预热前缀补充 workload"),
+        ("cache-off", "cache_off", "无缓存冷请求"),
+    ):
+        metrics = reference[key]
+        assert isinstance(metrics, dict)
+        row = (
+            f"| `{profile}` | {semantics} | "
+            f"{float(metrics['ttft_ms']) / 1000:.2f} s | "
+            f"{float(metrics['prefill_tps']):,.0f} tok/s | "
+            f"**{float(metrics['decode_tps']):.1f} tok/s** |"
+        )
+        assert row in readme
+
+    candidate = Path(str(reference["candidate"])).parent.as_posix()
+    assert f"[候选汇总]({candidate}/report.md)" in readme
+    for path in (
+        f"{candidate}/cache-on/raw-results.json",
+        f"{candidate}/cache-on/cache-hit-raw.json",
+        f"{candidate}/cache-off/raw-results.json",
+    ):
+        assert path in readme
