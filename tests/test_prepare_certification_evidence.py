@@ -675,3 +675,72 @@ def test_cli_parse_error_does_not_leak_artifact_contents(
     assert captured.out == ""
     assert secret_marker not in captured.err
     assert not evidence_fixture.output.exists()
+
+
+@pytest.mark.parametrize(
+    "protected_file",
+    (
+        "candidate",
+        "cache-on-environment",
+        "cache-off-raw-results",
+        "cache-on-profile",
+    ),
+)
+def test_rejects_output_that_is_a_protected_input(
+    evidence_fixture: EvidenceFixture,
+    protected_file: str,
+) -> None:
+    paths = {
+        "candidate": evidence_fixture.candidate_lock,
+        "cache-on-environment": (
+            evidence_fixture.cache_on_run / "environment.json"
+        ),
+        "cache-off-raw-results": (
+            evidence_fixture.cache_off_run / "raw-results.json"
+        ),
+        "cache-on-profile": (
+            evidence_fixture.root / "profiles/cache-on/profile.yaml"
+        ),
+    }
+    protected_path = paths[protected_file]
+    original = protected_path.read_bytes()
+
+    with pytest.raises(tool.EvidenceError, match="protected input"):
+        _prepare(evidence_fixture, output=protected_path)
+
+    assert protected_path.read_bytes() == original
+
+
+def test_rejects_output_symlink_alias_to_protected_input(
+    evidence_fixture: EvidenceFixture,
+) -> None:
+    protected_path = (
+        evidence_fixture.cache_on_run / "environment.json"
+    )
+    original = protected_path.read_bytes()
+    alias = evidence_fixture.root / ".data/second/protected-alias.json"
+    alias.symlink_to(protected_path)
+
+    with pytest.raises(tool.EvidenceError, match="protected input"):
+        _prepare(evidence_fixture, output=alias)
+
+    assert alias.is_symlink()
+    assert protected_path.read_bytes() == original
+
+
+def test_rejects_case_variant_output_alias_to_protected_input(
+    evidence_fixture: EvidenceFixture,
+) -> None:
+    protected_path = (
+        evidence_fixture.cache_on_run / "environment.json"
+    )
+    alias = protected_path.with_name(protected_path.name.upper())
+    if not alias.exists():
+        pytest.skip("filesystem is case-sensitive")
+    assert alias != protected_path
+    original = protected_path.read_bytes()
+
+    with pytest.raises(tool.EvidenceError, match="protected input"):
+        _prepare(evidence_fixture, output=alias)
+
+    assert protected_path.read_bytes() == original

@@ -73,7 +73,7 @@ def _existing_path(
     return resolved
 
 
-def _output_path(root: Path, value: Path) -> Path:
+def _output_path(root: Path, value: Path) -> tuple[Path, Path, bool]:
     candidate = _path_from_root(root, value)
     if ".." in value.parts:
         raise EvidenceError("output must stay inside repository root")
@@ -86,13 +86,17 @@ def _output_path(root: Path, value: Path) -> Path:
             raise EvidenceError(
                 "output must use a safe repository-relative path"
             )
-        if candidate.is_symlink():
-            raise EvidenceError("output must be a regular file")
+        is_symlink = candidate.is_symlink()
         if candidate.exists():
             resolved = candidate.resolve(strict=True)
             resolved.relative_to(root)
             if not resolved.is_file():
                 raise EvidenceError("output must be a regular file")
+            target = resolved
+        elif is_symlink:
+            raise EvidenceError("output must be a regular file")
+        else:
+            target = parent / candidate.name
     except EvidenceError:
         raise
     except (FileNotFoundError, OSError, RuntimeError, ValueError) as error:
@@ -101,7 +105,7 @@ def _output_path(root: Path, value: Path) -> Path:
         ) from error
     if not candidate.name or candidate.name in {".", ".."}:
         raise EvidenceError("output must name a file inside repository root")
-    return parent / candidate.name
+    return parent / candidate.name, target, is_symlink
 
 
 def _sha256_file(path: Path) -> str:
@@ -113,6 +117,14 @@ def _sha256_file(path: Path) -> str:
     except OSError as error:
         raise EvidenceError(f"unable to read required file: {path}") from error
     return digest.hexdigest()
+
+
+def _file_identity(path: Path, label: str) -> tuple[int, int]:
+    try:
+        status = path.stat()
+    except OSError as error:
+        raise EvidenceError(f"unable to inspect {label}: {path}") from error
+    return status.st_dev, status.st_ino
 
 
 def _load_json_object(path: Path, label: str) -> dict[str, Any]:
@@ -157,8 +169,9 @@ def _locked_repository_file(
 def _locked_profile_values(
     root: Path,
     raw_profiles: dict[str, Any],
-) -> dict[str, dict[str, str]]:
+) -> tuple[dict[str, dict[str, str]], set[Path]]:
     values: dict[str, dict[str, str]] = {}
+    protected_paths: set[Path] = set()
     for name in PROFILE_NAMES:
         raw_profile = _mapping(
             raw_profiles[name],
@@ -187,9 +200,10 @@ def _locked_profile_values(
                 raise EvidenceError(
                     f"candidate {name} {label} file has changed"
                 )
+            protected_paths.add(path)
             output_values[hash_field] = locked_hash
         values[name] = output_values
-    return values
+    return values, protected_paths
 
 
 def _run_artifacts(
@@ -199,7 +213,7 @@ def _run_artifacts(
     release: str,
     candidate_lock_sha256: str,
     locked_hashes: dict[str, str],
-) -> tuple[dict[str, str], str, str]:
+) -> tuple[dict[str, str], str, str, set[Path]]:
     resolved_run = _existing_path(
         root,
         run_dir,
@@ -282,10 +296,15 @@ def _run_artifacts(
         },
         fingerprint,
         commitment,
+        set(artifacts.values()),
     )
 
 
-def _atomic_write_json(path: Path, value: dict[str, object]) -> None:
+def _atomic_write_json(
+    path: Path,
+    value: dict[str, object],
+    protected_identities: set[tuple[int, int]],
+) -> None:
     temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -299,10 +318,22 @@ def _atomic_write_json(path: Path, value: dict[str, object]) -> None:
             json.dump(value, handle, sort_keys=True, indent=2)
             handle.write("\n")
             temporary = Path(handle.name)
+        if (
+            _file_identity(temporary, "temporary output")
+            in protected_identities
+        ):
+            raise EvidenceError(
+                "temporary output must not alias a protected input"
+            )
         temporary.replace(path)
-    except OSError as error:
+    except (EvidenceError, OSError) as error:
         if temporary is not None:
-            temporary.unlink(missing_ok=True)
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if isinstance(error, EvidenceError):
+            raise
         raise EvidenceError(f"unable to write output: {path}") from error
 
 
@@ -328,7 +359,7 @@ def prepare_evidence(
         candidate_lock,
         "candidate lock",
     )
-    output_path = _output_path(root, output)
+    output_path, output_target, output_is_symlink = _output_path(root, output)
     if MACHINE_ID_RE.fullmatch(machine_id) is None:
         raise EvidenceError("machine_id is invalid")
     if independent_physical_machine_attested is not True:
@@ -354,7 +385,11 @@ def prepare_evidence(
             "candidate profiles must use one common immutable image ref"
         )
     image_ref = image_refs.pop()
-    locked_values = _locked_profile_values(root, raw_profiles)
+    locked_values, protected_paths = _locked_profile_values(
+        root,
+        raw_profiles,
+    )
+    protected_paths.add(candidate_path)
     candidate_sha256 = _sha256_file(candidate_path)
 
     profiles: dict[str, dict[str, str]] = {}
@@ -363,7 +398,12 @@ def prepare_evidence(
         ("cache-on", cache_on_run),
         ("cache-off", cache_off_run),
     ):
-        profile_evidence, fingerprint, commitment = _run_artifacts(
+        (
+            profile_evidence,
+            fingerprint,
+            commitment,
+            run_protected_paths,
+        ) = _run_artifacts(
             root,
             run_dir,
             name,
@@ -373,6 +413,19 @@ def prepare_evidence(
         )
         profiles[name] = profile_evidence
         identities[name] = (fingerprint, commitment)
+        protected_paths.update(run_protected_paths)
+
+    protected_identities = {
+        _file_identity(path, "protected input")
+        for path in protected_paths
+    }
+    if (
+        output_target.exists()
+        and _file_identity(output_target, "output") in protected_identities
+    ):
+        raise EvidenceError("output must not alias a protected input")
+    if output_is_symlink:
+        raise EvidenceError("output must be a regular file")
 
     cache_on_identity = identities["cache-on"]
     cache_off_identity = identities["cache-off"]
@@ -395,7 +448,7 @@ def prepare_evidence(
         "independent_physical_machine_attested": True,
         "profiles": profiles,
     }
-    _atomic_write_json(output_path, document)
+    _atomic_write_json(output_path, document, protected_identities)
     return document
 
 
