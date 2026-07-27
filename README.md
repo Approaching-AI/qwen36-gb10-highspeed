@@ -28,7 +28,7 @@ The final README values will be checked against `releases/v1.0.0/release-lock.ya
 
 ## Quick Start
 
-The commands below become certifiable when `STABLE_RELEASE` names a formal tag.
+Future formal-tag commands cannot run while `STABLE_RELEASE` is `UNRELEASED`.
 Until then, Star or watch the repository and inspect the build and benchmark
 methodology.
 

@@ -43,6 +43,11 @@ CANONICAL_TOPICS = [
     "benchmark",
 ]
 SOCIAL_PREVIEW_SIZE = (1280, 640)
+REFERENCE_PERFORMANCE_PROFILES = (
+    ("cache-on", "cache_on", "cold-cache core workload"),
+    ("cache-on-hit", "cache_on_hit", "primed-prefix supplemental workload"),
+    ("cache-off", "cache_off", "uncached cold requests"),
+)
 
 
 def _png_size(path: Path) -> tuple[int, int]:
@@ -93,6 +98,35 @@ def _matches_medians(marketing: object, evidence: object) -> bool:
         isinstance(marketing, dict)
         and isinstance(evidence, dict)
         and all(marketing.get(name) == evidence.get(name) for name in MEDIAN_FIELDS)
+    )
+
+
+def _reference_performance_row(
+    profile: str, cache_semantics: str, medians: object
+) -> str | None:
+    if not isinstance(medians, dict):
+        return None
+    try:
+        ttft_s = float(medians["ttft_ms"]) / 1000
+        prefill_tps = float(medians["prefill_tps"])
+        decode_tps = float(medians["decode_tps"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (
+        f"| `{profile}` | {cache_semantics} | {ttft_s:.2f} s | "
+        f"{prefill_tps:,.0f} tok/s | **{decode_tps:.1f} tok/s** |"
+    )
+
+
+def _reference_evidence_links(candidate: object) -> tuple[str, ...] | None:
+    if not isinstance(candidate, str) or not candidate:
+        return None
+    candidate_dir = Path(candidate).parent
+    return (
+        f"[candidate summary]({(candidate_dir / 'report.md').as_posix()})",
+        f"]({(candidate_dir / 'cache-on/raw-results.json').as_posix()})",
+        f"]({(candidate_dir / 'cache-on/cache-hit-raw.json').as_posix()})",
+        f"]({(candidate_dir / 'cache-off/raw-results.json').as_posix()})",
     )
 
 
@@ -198,6 +232,29 @@ def find_violations(root: Path) -> list[str]:
             reference.get("cache_on_hit"), _cache_on_hit_medians(candidate)
         ):
             violations.append("cache-on-hit marketing values differ from candidate evidence")
+
+        try:
+            english_readme = (root / "README.md").read_text(encoding="utf-8")
+        except OSError:
+            english_readme = ""
+        for profile, key, cache_semantics in REFERENCE_PERFORMANCE_PROFILES:
+            row = _reference_performance_row(
+                profile, cache_semantics, reference.get(key)
+            )
+            if row is None or row not in english_readme:
+                violations.append(
+                    f"README {profile} reference-performance row does not match "
+                    "marketing manifest"
+                )
+
+        evidence_links = _reference_evidence_links(reference.get("candidate"))
+        if evidence_links is None or not all(
+            link in english_readme for link in evidence_links
+        ):
+            violations.append(
+                "README reference-performance evidence links do not match "
+                "marketing manifest"
+            )
     elif state != "released":
         violations.append("marketing state must be pre-release or released")
 

@@ -421,6 +421,12 @@ def test_preflight_docs_bind_check_host_to_model_filesystem() -> None:
 
 def test_readme_leads_with_marketing_and_trust_sections() -> None:
     readme = Path("README.md").read_text(encoding="utf-8")
+    manifest = yaml.safe_load(
+        Path("marketing/repository.yaml").read_text(encoding="utf-8")
+    )
+    assert isinstance(manifest, dict)
+    reference = manifest["reference"]
+    assert isinstance(reference, dict)
     assert readme.startswith(
         "[English](README.md) | [简体中文](README.zh-CN.md)\n\n"
         "# Qwen3.6-35B-A3B on NVIDIA GB10\n"
@@ -448,19 +454,28 @@ def test_readme_leads_with_marketing_and_trust_sections() -> None:
         "FlashInfer",
     ):
         assert value in opening
-    for row in (
-        "| `cache-on` | cold-cache core workload | 24.82 s | 4,263 tok/s | **74.6 tok/s** |",
-        "| `cache-on-hit` | primed-prefix supplemental workload | 7.90 s | 8,295 tok/s | **73.8 tok/s** |",
-        "| `cache-off` | uncached cold requests | 25.06 s | 4,226 tok/s | **74.1 tok/s** |",
+    for profile, key, semantics in (
+        ("cache-on", "cache_on", "cold-cache core workload"),
+        ("cache-on-hit", "cache_on_hit", "primed-prefix supplemental workload"),
+        ("cache-off", "cache_off", "uncached cold requests"),
     ):
+        metrics = reference[key]
+        assert isinstance(metrics, dict)
+        row = (
+            f"| `{profile}` | {semantics} | "
+            f"{float(metrics['ttft_ms']) / 1000:.2f} s | "
+            f"{float(metrics['prefill_tps']):,.0f} tok/s | "
+            f"**{float(metrics['decode_tps']):.1f} tok/s** |"
+        )
         assert row in readme
     assert "one GB10" in readme
     assert "not yet the final two-machine release claim" in readme
-    assert "[candidate summary](validation/private-reference/20260714T134918Z-eb706d230c41/report.md)" in readme
+    candidate = Path(str(reference["candidate"])).parent.as_posix()
+    assert f"[candidate summary]({candidate}/report.md)" in readme
     for path in (
-        "validation/private-reference/20260714T134918Z-eb706d230c41/cache-on/raw-results.json",
-        "validation/private-reference/20260714T134918Z-eb706d230c41/cache-on/cache-hit-raw.json",
-        "validation/private-reference/20260714T134918Z-eb706d230c41/cache-off/raw-results.json",
+        f"{candidate}/cache-on/raw-results.json",
+        f"{candidate}/cache-on/cache-hit-raw.json",
+        f"{candidate}/cache-off/raw-results.json",
     ):
         assert path in readme
     assert fenced_code_blocks(readme)[0] == (
@@ -471,3 +486,4 @@ def test_readme_leads_with_marketing_and_trust_sections() -> None:
         "./reproduce.sh cache-off --verify\n"
     )
     assert "Star or watch the repository" in readme
+    assert "cannot run while `STABLE_RELEASE` is `UNRELEASED`" in readme

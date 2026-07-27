@@ -168,3 +168,58 @@ def test_manifest_paths_must_be_safe_repository_relative(tmp_path: Path) -> None
     assert "reference candidate path must be repository-relative" in violations
     assert "social preview source path must be repository-relative" in violations
     assert "social preview image path must be repository-relative" in violations
+
+
+def test_readme_reference_performance_must_match_marketing_manifest(
+    tmp_path: Path,
+) -> None:
+    checker = load_checker()
+    root = isolated_marketing_root(tmp_path)
+    readme = root / "README.md"
+    readme.write_text(
+        readme.read_text(encoding="utf-8").replace("**74.6 tok/s**", "**74.7 tok/s**", 1),
+        encoding="utf-8",
+    )
+
+    assert (
+        "README cache-on reference-performance row does not match marketing manifest"
+        in checker.find_violations(root)
+    )
+
+
+def test_readme_reference_evidence_links_must_match_candidate_path(
+    tmp_path: Path,
+) -> None:
+    checker = load_checker()
+    root = isolated_marketing_root(tmp_path)
+    readme = root / "README.md"
+    raw_results = (
+        "validation/private-reference/20260714T134918Z-eb706d230c41/"
+        "cache-on/cache-hit-raw.json"
+    )
+    readme.write_text(
+        readme.read_text(encoding="utf-8").replace(raw_results, "missing.json"),
+        encoding="utf-8",
+    )
+
+    assert (
+        "README reference-performance evidence links do not match marketing manifest"
+        in checker.find_violations(root)
+    )
+
+
+def test_readme_reference_performance_is_derived_from_manifest(tmp_path: Path) -> None:
+    checker = load_checker()
+    root = isolated_marketing_root(tmp_path)
+    manifest = load_manifest(root)
+    reference = manifest["reference"]
+    assert isinstance(reference, dict)
+    cache_on = reference["cache_on"]
+    assert isinstance(cache_on, dict)
+    cache_on["decode_tps"] = 80.0
+    write_manifest(root, manifest)
+
+    assert (
+        "README cache-on reference-performance row does not match marketing manifest"
+        in checker.find_violations(root)
+    )
