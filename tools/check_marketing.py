@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import struct
+
+import yaml
+
+
+TOPIC_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,49}$")
+
+MANIFEST_FIELDS = {
+    "schema_version",
+    "state",
+    "release",
+    "model",
+    "draft_model",
+    "precision",
+    "description",
+    "topics",
+    "reference",
+    "social_preview",
+}
+MEDIAN_FIELDS = ("decode_tps", "prefill_tps", "ttft_ms")
+
+
+def _png_size(path: Path) -> tuple[int, int]:
+    try:
+        header = path.read_bytes()[:24]
+    except OSError as exc:
+        raise ValueError("social preview is not a PNG") from exc
+    if header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+        raise ValueError("social preview is not a PNG")
+    try:
+        return struct.unpack(">II", header[16:24])
+    except struct.error as exc:
+        raise ValueError("social preview is not a PNG") from exc
+
+
+def _profile_medians(candidate: object, profile: str) -> object:
+    if not isinstance(candidate, dict):
+        return None
+    profiles = candidate.get("profiles")
+    if not isinstance(profiles, list):
+        return None
+    for item in profiles:
+        if not isinstance(item, dict) or item.get("profile") != profile:
+            continue
+        evaluation = item.get("evaluation")
+        if isinstance(evaluation, dict):
+            return evaluation.get("medians")
+    return None
+
+
+def _cache_on_hit_medians(candidate: object) -> object:
+    if not isinstance(candidate, dict):
+        return None
+    profiles = candidate.get("profiles")
+    if not isinstance(profiles, list):
+        return None
+    for item in profiles:
+        if not isinstance(item, dict) or item.get("profile") != "cache-on":
+            continue
+        evaluation = item.get("supplemental_evaluation")
+        if isinstance(evaluation, dict):
+            return evaluation.get("medians")
+    return None
+
+
+def _matches_medians(marketing: object, evidence: object) -> bool:
+    return (
+        isinstance(marketing, dict)
+        and isinstance(evidence, dict)
+        and all(marketing.get(name) == evidence.get(name) for name in MEDIAN_FIELDS)
+    )
+
+
+def _svg_is_canonical(path: Path) -> bool:
+    try:
+        svg = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return (
+        re.search(r'''\bwidth\s*=\s*["']1280["']''', svg) is not None
+        and re.search(r'''\bheight\s*=\s*["']640["']''', svg) is not None
+        and "Qwen3.6-35B-A3B" in svg
+    )
+
+
+def find_violations(root: Path) -> list[str]:
+    root = root.resolve()
+    manifest_path = root / "marketing/repository.yaml"
+    if not manifest_path.is_file():
+        return ["marketing/repository.yaml is missing"]
+
+    try:
+        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return ["marketing manifest fields are not canonical"]
+    if not isinstance(manifest, dict) or set(manifest) != MANIFEST_FIELDS:
+        return ["marketing manifest fields are not canonical"]
+
+    violations: list[str] = []
+    if manifest["schema_version"] != 1:
+        violations.append("marketing manifest schema version must be 1")
+    if manifest["model"] != "Qwen3.6-35B-A3B":
+        violations.append("marketing model must be Qwen3.6-35B-A3B")
+    if manifest["draft_model"] != "Qwen3.6-35B-A3B-DFlash":
+        violations.append("marketing draft model must be Qwen3.6-35B-A3B-DFlash")
+    if manifest["precision"] != "BF16":
+        violations.append("marketing precision must be BF16")
+
+    description = manifest["description"]
+    for value in ("Qwen3.6-35B-A3B", "NVIDIA GB10", "DGX Spark", "SGLang", "DFlash"):
+        if not isinstance(description, str) or value not in description:
+            violations.append(f"description is missing {value}")
+
+    topics = manifest["topics"]
+    if (
+        not isinstance(topics, list)
+        or not all(isinstance(topic, str) and TOPIC_RE.fullmatch(topic) for topic in topics)
+        or len(topics) != len(set(topics))
+    ):
+        violations.append("topics must be unique lowercase GitHub topics")
+
+    state = manifest["state"]
+    if state == "pre-release":
+        if manifest["release"] != "UNRELEASED":
+            violations.append("pre-release marketing must remain UNRELEASED")
+
+        reference = manifest["reference"]
+        candidate: object = None
+        if isinstance(reference, dict) and isinstance(reference.get("candidate"), str):
+            try:
+                candidate = json.loads(
+                    (root / reference["candidate"]).read_text(encoding="utf-8")
+                )
+            except (OSError, json.JSONDecodeError):
+                pass
+        if not isinstance(candidate, dict) or candidate.get("status") != "PRIVATE_REFERENCE_VALIDATED":
+            violations.append("pre-release reference candidate is not validated")
+
+        if not isinstance(reference, dict):
+            reference = {}
+        for profile, key in (("cache-on", "cache_on"), ("cache-off", "cache_off")):
+            if not _matches_medians(reference.get(key), _profile_medians(candidate, profile)):
+                violations.append(f"{profile} marketing values differ from candidate evidence")
+        if not _matches_medians(
+            reference.get("cache_on_hit"), _cache_on_hit_medians(candidate)
+        ):
+            violations.append("cache-on-hit marketing values differ from candidate evidence")
+    elif state != "released":
+        violations.append("marketing state must be pre-release or released")
+
+    for readme in ("README.md", "README.zh-CN.md"):
+        try:
+            lead = (root / readme).read_text(encoding="utf-8")[:1200]
+        except OSError:
+            lead = ""
+        if "Qwen3.6-35B-A3B" not in lead:
+            violations.append(f"{readme} does not lead with the full model name")
+
+    social_preview = manifest["social_preview"]
+    if not isinstance(social_preview, dict):
+        social_preview = {}
+    source = social_preview.get("source")
+    if isinstance(source, str):
+        svg_path = root / source
+        if svg_path.exists() and not _svg_is_canonical(svg_path):
+            violations.append("social preview SVG has wrong size or model name")
+    image = social_preview.get("image")
+    if isinstance(image, str):
+        png_path = root / image
+        if png_path.exists():
+            try:
+                png_size = _png_size(png_path)
+            except ValueError:
+                png_size = None
+            if png_size != (social_preview.get("width"), social_preview.get("height")):
+                violations.append("social preview PNG must be 1280x640")
+
+    return violations
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--root", type=Path, default=Path("."))
+    args = parser.parse_args()
+    violations = find_violations(args.root)
+    for violation in violations:
+        print(violation)
+    return 1 if violations else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
