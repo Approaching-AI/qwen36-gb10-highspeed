@@ -68,6 +68,8 @@ def public_markdown_files() -> list[Path]:
     paths = [
         Path("README.md"),
         Path("README.zh-CN.md"),
+        Path("CONTRIBUTING.md"),
+        Path("CONTRIBUTING.zh-CN.md"),
         Path("SECURITY.md"),
         Path("SECURITY.zh-CN.md"),
         Path("validation/README.md"),
@@ -222,6 +224,97 @@ def test_readme_covers_the_complete_public_reproduction_contract() -> None:
         for value in (*shared, *localized):
             assert value in readme
         assert "nvpmodel" not in readme
+
+
+def test_bilingual_contribution_path_is_safe_and_release_gated() -> None:
+    expected_switch = "[English](CONTRIBUTING.md) | [简体中文](CONTRIBUTING.zh-CN.md)"
+    expected_checks = (
+        "python -m pip install -e '.[dev]'\n"
+        "python -m pytest -q\n"
+        "python -m compileall -q src tools benchmark\n"
+        "python tools/scan_public_tree.py --root .\n"
+        "git diff --check\n"
+    )
+    guides = (
+        (
+            Path("CONTRIBUTING.md"),
+            "# Contributing",
+            ".github/ISSUE_TEMPLATE/reproduction.yml",
+            (
+                "release",
+                "profile",
+                "exact command",
+                "expected outcome",
+                "actual outcome",
+                "smallest sanitized log excerpt",
+                "new release and recertification",
+                "same-workload before/after benchmark",
+                "correctness evidence",
+                "model weights",
+                "`.part` files",
+                "full server logs",
+                "credentials",
+                "tokens",
+                "private network values",
+                "usernames",
+                "hostnames",
+                "absolute paths",
+                "shell history",
+                "unreviewed environment dumps",
+            ),
+        ),
+        (
+            Path("CONTRIBUTING.zh-CN.md"),
+            "# 参与贡献",
+            ".github/ISSUE_TEMPLATE/reproduction-zh-CN.yml",
+            (
+                "发布版本",
+                "profile",
+                "完整命令",
+                "预期结果",
+                "实际结果",
+                "最小的脱敏日志片段",
+                "新版本并重新认证",
+                "相同 workload 的前后对比基准",
+                "正确性证据",
+                "模型权重",
+                "`.part` 文件",
+                "完整服务端日志",
+                "凭据",
+                "令牌",
+                "私有网络值",
+                "用户名",
+                "主机名",
+                "绝对路径",
+                "Shell 历史记录",
+                "未经审阅的环境转储",
+            ),
+        ),
+    )
+    for path, heading, issue_template, required in guides:
+        guide = path.read_text(encoding="utf-8")
+        normalized_guide = " ".join(guide.split())
+        assert guide.splitlines()[0] == expected_switch
+        assert heading in guide
+        assert "`report.md`" in guide
+        assert "`environment.json`" in guide
+        assert "`summary.json`" in guide
+        assert f"]({issue_template})" in guide
+        assert "[SECURITY.md](SECURITY.md)" in guide
+        assert fenced_code_blocks(guide) == [expected_checks]
+        for value in required:
+            assert value in normalized_guide
+
+    english_readme = Path("README.md").read_text(encoding="utf-8")
+    chinese_readme = Path("README.zh-CN.md").read_text(encoding="utf-8")
+    assert "[CONTRIBUTING.md](CONTRIBUTING.md)" in english_readme
+    assert "[CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)" in chinese_readme
+    assert "Star or watch the repository" in english_readme
+    assert "](.github/ISSUE_TEMPLATE/reproduction.yml)" in english_readme
+    assert "Star 或 Watch" in chinese_readme
+    assert "](.github/ISSUE_TEMPLATE/reproduction-zh-CN.yml)" in chinese_readme
+    assert "未来正式 tag 的命令" in chinese_readme
+    assert "`STABLE_RELEASE` 仍为 `UNRELEASED` 时不能运行" in chinese_readme
 
 
 def test_private_validation_docs_define_the_unreleased_reference_workflow() -> None:
@@ -477,7 +570,7 @@ def test_readme_leads_with_marketing_and_trust_sections() -> None:
         f"{candidate}/cache-on/cache-hit-raw.json",
         f"{candidate}/cache-off/raw-results.json",
     ):
-        assert path in readme
+        assert f"]({path})" in readme
     assert fenced_code_blocks(readme)[0] == (
         "git clone https://github.com/Approaching-AI/qwen36-gb10-highspeed.git\n"
         "cd qwen36-gb10-highspeed\n"
@@ -552,4 +645,4 @@ def test_chinese_readme_matches_marketing_facts_and_commands() -> None:
         f"{candidate}/cache-on/cache-hit-raw.json",
         f"{candidate}/cache-off/raw-results.json",
     ):
-        assert path in readme
+        assert f"]({path})" in readme

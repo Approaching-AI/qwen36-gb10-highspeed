@@ -74,9 +74,9 @@ daemon。严格测试前应停止其他 GPU workload，使用 NVIDIA 随附的 2
 内存，preflight 按 `/proc/meminfo` 校验，不把 `nvidia-smi` 的
 `Memory-Usage: Not Supported` 误判为故障；这是 [NVIDIA 官方文档列出的预期行为](https://docs.nvidia.com/dgx/dgx-spark/known-issues.html#nvidia-smi-reports-memory-usage-not-supported)。
 
-严格环境报告还包含按候选版本随机盐计算的设备身份承诺，用来区分两次认证是否来自
+严格环境报告还包含使用候选版本专属的随机盐计算的设备身份承诺，用来区分两次认证是否来自
 不同的 Linux 机器身份；原始 `/etc/machine-id` 不会写入报告。正式双机认证同时要求
-不同承诺和人工的独立物理机器声明，因为普通软件报告本身不能替代硬件级远程证明。
+不同承诺和人工确认两台物理机器相互独立，因为普通软件报告本身不能替代硬件级远程证明。
 
 ### 来源与执行
 
@@ -138,10 +138,10 @@ daemon。严格测试前应停止其他 GPU workload，使用 NVIDIA 随附的 2
 
 ## 社区参与
 
-认证仍在进行中，当前首要行动是 Star 或 Watch 此仓库。你可以检查证据、在正式 tag
-发布后准备严格 GB10 复现，并通过[复现 Issue 模板](.github/ISSUE_TEMPLATE/reproduction.yml)
-分享经过审阅和脱敏的结果。不要附上模型权重、secrets、完整 server logs、私有网络
-详情、凭据或未经审阅的环境转储。
+- Star 或 Watch 本仓库，关注完成认证的 `v1.0.0`。
+- 正式 tag 发布后，在 GB10 上复现两套 profile，并通过
+  [复现 Issue 模板](.github/ISSUE_TEMPLATE/reproduction-zh-CN.yml)分享脱敏证据。
+- 提交运行时修改前请阅读 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)。
 
 ## 文档
 

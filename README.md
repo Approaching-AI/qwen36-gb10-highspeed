@@ -167,12 +167,11 @@ semantics, and statistical rules.
 
 ## Community
 
-Certification is still in progress, so the primary way to follow the project is
-to Star or watch the repository. You can inspect the evidence, prepare a strict
-GB10 reproduction when a formal tag is published, and share only reviewed,
-sanitized results through the [reproduction Issue template](.github/ISSUE_TEMPLATE/reproduction.yml).
-Never attach model weights, secrets, full server logs, private network details,
-credentials, or unreviewed environment dumps.
+- Star or watch the repository for the certified `v1.0.0`.
+- After a formal tag is published, reproduce both profiles on a GB10 and share
+  sanitized evidence through the
+  [reproduction Issue template](.github/ISSUE_TEMPLATE/reproduction.yml).
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) before proposing runtime changes.
 
 ## Documentation
 
