@@ -48,6 +48,7 @@ def assert_safe_contribution_guidance(
 ) -> None:
     english = normalized_markdown(english_guide)
     chinese = re.sub(r"\s+", "", chinese_guide)
+    chinese_privacy = normalized_markdown(chinese_guide).lower()
 
     assert "After a formal immutable release tag is published, run both formal profiles." in english
     assert (
@@ -61,8 +62,8 @@ def assert_safe_contribution_guidance(
     )
     assert "密钥等敏感信息" in chinese
     assert "完整服务端日志" in chinese
-    assert not re.search(r"(?<![A-Za-z])secrets(?![A-Za-z])", chinese)
-    assert not re.search(r"(?<![A-Za-z])server logs(?![A-Za-z])", chinese)
+    assert not re.search(r"(?<![a-z])secrets(?![a-z])", chinese_privacy)
+    assert not re.search(r"(?<![a-z])server logs(?![a-z])", chinese_privacy)
 
 
 def assert_safe_community_guidance(english_readme: str, chinese_readme: str) -> None:
@@ -376,6 +377,8 @@ def test_contribution_contract_helpers_reject_unsafe_mutations() -> None:
         (english_guide, chinese_guide.replace("且仅附上", "且附上")),
         (english_guide, chinese_guide.replace("密钥等敏感信息", "secrets")),
         (english_guide, chinese_guide.replace("完整服务端日志", "full server logs")),
+        (english_guide, f"{chinese_guide}\nserver logs"),
+        (english_guide, f"{chinese_guide}\nsecrets"),
     )
     for mutated_english, mutated_chinese in unsafe_guides:
         with pytest.raises(AssertionError):
