@@ -52,15 +52,24 @@ def assert_safe_contribution_guidance(
 
     assert "After a formal immutable release tag is published, run both formal profiles." in english
     assert (
-        "and attach only manually reviewed `report.md`, `environment.json`, "
-        "and `summary.json`." in english
+        "create one reproduction Issue per profile and attach only that profile run's "
+        "manually reviewed `report.md`, `environment.json`, and `summary.json`."
+        in english
     )
     assert "正式的不可变发布tag发布后，请运行两套正式profile。" in chinese
     assert (
-        "且仅附上经人工审阅的`report.md`、`environment.json`和"
-        "`summary.json`。" in chinese
+        "为每个profile分别提交一个Issue，且仅附上该profile运行的人工审阅"
+        "`report.md`、`environment.json`和`summary.json`。" in chinese
     )
-    assert "密钥等敏感信息" in chinese
+    for disallowed_attachment in (
+        "server.log",
+        "raw-results.json",
+        "requests.jsonl",
+        "release-lock.yaml",
+    ):
+        assert disallowed_attachment not in english_guide
+        assert disallowed_attachment not in chinese_guide
+    assert "密钥、凭据、令牌等敏感信息" in chinese
     assert "完整服务端日志" in chinese
     assert not re.search(r"(?<![a-z])secrets(?![a-z])", chinese_privacy)
     assert not re.search(r"(?<![a-z])server logs(?![a-z])", chinese_privacy)
@@ -267,10 +276,11 @@ def test_readme_covers_the_complete_public_reproduction_contract() -> None:
 def test_bilingual_contribution_path_is_safe_and_release_gated() -> None:
     expected_switch = "[English](CONTRIBUTING.md) | [简体中文](CONTRIBUTING.zh-CN.md)"
     expected_checks = (
-        "python -m pip install -e '.[dev]'\n"
-        "python -m pytest -q\n"
-        "python -m compileall -q src tools benchmark\n"
-        "python tools/scan_public_tree.py --root .\n"
+        "python3 -m venv .venv\n"
+        ".venv/bin/python -m pip install -e '.[dev]'\n"
+        ".venv/bin/python -m pytest -q\n"
+        ".venv/bin/python -m compileall -q src tools benchmark\n"
+        ".venv/bin/python tools/scan_public_tree.py --root .\n"
         "git diff --check\n"
     )
     guides = (
@@ -278,6 +288,7 @@ def test_bilingual_contribution_path_is_safe_and_release_gated() -> None:
             Path("CONTRIBUTING.md"),
             "# Contributing",
             ".github/ISSUE_TEMPLATE/reproduction.yml",
+            "[SECURITY.md](SECURITY.md)",
             (
                 "release",
                 "profile",
@@ -299,12 +310,15 @@ def test_bilingual_contribution_path_is_safe_and_release_gated() -> None:
                 "absolute paths",
                 "shell history",
                 "unreviewed environment dumps",
+                "one reproduction Issue per profile",
+                "only that profile run's manually reviewed",
             ),
         ),
         (
             Path("CONTRIBUTING.zh-CN.md"),
             "# 参与贡献",
             ".github/ISSUE_TEMPLATE/reproduction-zh-CN.yml",
+            "[SECURITY.zh-CN.md](SECURITY.zh-CN.md)",
             (
                 "发布版本",
                 "profile",
@@ -326,10 +340,13 @@ def test_bilingual_contribution_path_is_safe_and_release_gated() -> None:
                 "绝对路径",
                 "Shell 历史记录",
                 "未经审阅的环境转储",
+                "每个 profile 分别提交一个 Issue",
+                "仅附上该 profile 运行的人工审阅",
+                "运行仅依赖 CPU 的检查",
             ),
         ),
     )
-    for path, heading, issue_template, required in guides:
+    for path, heading, issue_template, security_link, required in guides:
         guide = path.read_text(encoding="utf-8")
         normalized_guide = " ".join(guide.split())
         assert guide.splitlines()[0] == expected_switch
@@ -338,7 +355,7 @@ def test_bilingual_contribution_path_is_safe_and_release_gated() -> None:
         assert "`environment.json`" in guide
         assert "`summary.json`" in guide
         assert f"]({issue_template})" in guide
-        assert "[SECURITY.md](SECURITY.md)" in guide
+        assert security_link in guide
         assert fenced_code_blocks(guide) == [expected_checks]
         for value in required:
             assert value in normalized_guide
@@ -373,12 +390,25 @@ def test_contribution_contract_helpers_reject_unsafe_mutations() -> None:
             chinese_guide,
         ),
         (english_guide.replace("both formal profiles", "one formal profile"), chinese_guide),
-        (english_guide.replace("attach only manually reviewed", "attach manually reviewed"), chinese_guide),
+        (
+            english_guide.replace("attach only", "attach"),
+            chinese_guide,
+        ),
         (english_guide, chinese_guide.replace("且仅附上", "且附上")),
-        (english_guide, chinese_guide.replace("密钥等敏感信息", "secrets")),
+        (
+            english_guide,
+            chinese_guide.replace("密钥、凭据、令牌等敏感信息", "secrets"),
+        ),
         (english_guide, chinese_guide.replace("完整服务端日志", "full server logs")),
         (english_guide, f"{chinese_guide}\nserver logs"),
         (english_guide, f"{chinese_guide}\nsecrets"),
+        (english_guide + "\nYou may also attach `server.log`.\n", chinese_guide),
+        (
+            english_guide + "\nYou may also attach `raw-results.json`.\n",
+            chinese_guide,
+        ),
+        (english_guide + "\nYou may also attach `requests.jsonl`.\n", chinese_guide),
+        (english_guide + "\nYou may also attach `release-lock.yaml`.\n", chinese_guide),
     )
     for mutated_english, mutated_chinese in unsafe_guides:
         with pytest.raises(AssertionError):

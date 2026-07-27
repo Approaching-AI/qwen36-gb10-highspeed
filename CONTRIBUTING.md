@@ -6,8 +6,8 @@
 
 After a formal immutable release tag is published, run both formal profiles.
 Open the [reproduction Issue template](.github/ISSUE_TEMPLATE/reproduction.yml)
-and attach only manually reviewed `report.md`, `environment.json`, and
-`summary.json`.
+and create one reproduction Issue per profile and attach only that profile
+run's manually reviewed `report.md`, `environment.json`, and `summary.json`.
 
 ## Report a runtime problem
 
@@ -23,10 +23,11 @@ profile changes require a new release and recertification.
 ## Run the CPU-only checks
 
 ```bash
-python -m pip install -e '.[dev]'
-python -m pytest -q
-python -m compileall -q src tools benchmark
-python tools/scan_public_tree.py --root .
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[dev]'
+.venv/bin/python -m pytest -q
+.venv/bin/python -m compileall -q src tools benchmark
+.venv/bin/python tools/scan_public_tree.py --root .
 git diff --check
 ```
 
