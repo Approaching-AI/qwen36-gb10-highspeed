@@ -91,3 +91,18 @@ def test_runtime_image_carries_license_material_and_ignores_build_debris() -> No
         assert entries[relative]["installed_path"] == (
             f"/opt/qwen36/licenses/{filename}"
         )
+
+
+def test_v1_bf16_profiles_keep_the_certified_triton_moe_backend() -> None:
+    for name in ("cache-on", "cache-off"):
+        profile = yaml.safe_load(
+            Path(f"profiles/{name}/profile.yaml").read_text(encoding="utf-8")
+        )
+        compose = yaml.safe_load(
+            Path(f"profiles/{name}/compose.yaml").read_text(encoding="utf-8")
+        )
+        profile_args = profile["arguments"]
+        compose_args = compose["services"]["server"]["command"]
+        for values in (profile_args, compose_args):
+            index = values.index("--moe-runner-backend")
+            assert values[index + 1] == "triton_kernel"
