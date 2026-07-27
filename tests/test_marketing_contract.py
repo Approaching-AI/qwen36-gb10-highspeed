@@ -114,6 +114,15 @@ def test_social_preview_png_uses_fixed_dimensions(tmp_path: Path) -> None:
     assert "social preview PNG must be 1280x640" in violations
 
 
+def test_social_preview_has_exact_dimensions_and_complete_model_name() -> None:
+    checker = load_checker()
+    svg = Path("assets/social-preview.svg").read_text(encoding="utf-8")
+    assert 'width="1280"' in svg
+    assert 'height="640"' in svg
+    assert "Qwen3.6-35B-A3B" in svg
+    assert checker._png_size(Path("assets/social-preview.png")) == (1280, 640)
+
+
 def test_pre_release_requires_reference_certification(tmp_path: Path) -> None:
     checker = load_checker()
     root = isolated_marketing_root(tmp_path)
