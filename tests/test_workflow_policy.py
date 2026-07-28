@@ -154,7 +154,7 @@ def test_candidate_reuses_only_a_checksum_verified_preinstalled_cosign() -> None
 
     assert probe["id"] == "cosign"
     assert probe["env"]["COSIGN_SHA256"] == (
-        "2cbcea1873ad76274c3f241ef175d204654e3aac3e73e6ec4504e5227015cb0a"
+        "bedac92e8c3729864e13d4a17048007cfafa79d5deca993a43a90ffe018ef2b8"
     )
     assert '$HOME/.local/bin/cosign' in probe["run"]
     assert 'sha256sum "$cosign_path"' in probe["run"]
@@ -162,6 +162,16 @@ def test_candidate_reuses_only_a_checksum_verified_preinstalled_cosign() -> None
     assert installer["if"] == (
         "steps.cosign.outputs.available != 'true'"
     )
+    assert installer["with"]["cosign-release"] == "v3.0.6"
+
+
+def test_release_uses_the_same_bundle_capable_cosign_version() -> None:
+    steps = _steps(load_workflow("release.yml"))
+    installer = next(
+        step for step in steps if step["name"] == "Install Cosign"
+    )
+
+    assert installer["with"]["cosign-release"] == "v3.0.6"
 
 
 def test_final_release_is_tag_only_and_never_uses_the_gb10_runner() -> None:
