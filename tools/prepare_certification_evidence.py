@@ -16,6 +16,7 @@ import yaml
 from qwen36_repro.certification import (
     CertificationValidationError,
     validate_certification_host,
+    validate_certification_supplemental,
     validate_workload_coverage,
 )
 from qwen36_repro.certification_io import (
@@ -561,6 +562,37 @@ def _run_artifacts(
     ) as error:
         raise EvidenceError(
             f"{profile} raw results workload coverage is invalid"
+        ) from error
+    supplemental_workload: object | None = None
+    if profile == "cache-on":
+        if profile_spec.supplemental_workload is None:
+            raise EvidenceError(
+                "cache-on candidate supplemental workload is missing"
+            )
+        supplemental_snapshot = _snapshot(
+            root.joinpath(
+                *PurePosixPath(profile_spec.supplemental_workload).parts
+            ),
+            "candidate cache-on supplemental workload",
+            snapshots,
+        )
+        try:
+            supplemental_workload = yaml.safe_load(
+                supplemental_snapshot.data.decode("utf-8")
+            )
+        except (UnicodeError, yaml.YAMLError) as error:
+            raise EvidenceError(
+                "cache-on supplemental workload is invalid"
+            ) from error
+    try:
+        validate_certification_supplemental(
+            profile,
+            raw_results,
+            supplemental_workload,
+        )
+    except CertificationValidationError as error:
+        raise EvidenceError(
+            f"{profile} raw results supplemental coverage is invalid"
         ) from error
     try:
         evaluation = evaluate(

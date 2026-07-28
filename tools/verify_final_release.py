@@ -14,6 +14,7 @@ import yaml
 from qwen36_repro.certification import (
     CertificationValidationError,
     validate_workload_coverage,
+    validate_certification_supplemental,
 )
 from qwen36_repro.lockfile import (
     LockValidationError,
@@ -187,6 +188,14 @@ def _rows(
     raw = _load_json(path, label)
     if isinstance(raw, dict):
         raw = raw.get("core")
+    return _row_list(raw, label, workload)
+
+
+def _row_list(
+    raw: object,
+    label: str,
+    workload: object,
+) -> list[dict[str, float]]:
     if not isinstance(raw, list) or not raw or not all(
         isinstance(item, dict) for item in raw
     ):
@@ -210,6 +219,31 @@ def _rows(
             f"{label} workload coverage is invalid"
         ) from error
     return [dict(item) for item in raw]  # type: ignore[return-value]
+
+
+def _certification_rows(
+    path: Path,
+    profile: str,
+    label: str,
+    workload: object,
+    supplemental_workload: object | None,
+) -> list[dict[str, float]]:
+    raw = _load_json(path, label)
+    if not isinstance(raw, dict):
+        raise FinalReleaseVerificationError(
+            f"{label} must be an object with core and supplemental rows"
+        )
+    try:
+        validate_certification_supplemental(
+            profile,
+            raw,
+            supplemental_workload,
+        )
+    except CertificationValidationError as error:
+        raise FinalReleaseVerificationError(
+            f"{label} supplemental coverage is invalid"
+        ) from error
+    return _row_list(raw.get("core"), label, workload)
 
 
 def _reference(value: object, label: str) -> ReferenceSpec:
@@ -835,18 +869,31 @@ def _verify_certification(
                 locked_profile.get("reference"),
                 f"profiles.{name}.reference",
             )
+            workload = _load_yaml(
+                _safe_file(
+                    root,
+                    locked_profile.get("workload"),
+                    f"certification {machine_id} {name} workload",
+                )[1],
+                f"certification {machine_id} {name} workload",
+            )
+            supplemental_workload: object | None = None
+            if name == "cache-on":
+                supplemental_workload = _load_yaml(
+                    _safe_file(
+                        root,
+                        locked_profile.get("supplemental_workload"),
+                        f"certification {machine_id} cache-on supplemental workload",
+                    )[1],
+                    f"certification {machine_id} cache-on supplemental workload",
+                )
             _reproduced(
-                _rows(
+                _certification_rows(
                     root / raw_relative,
+                    name,
                     f"certification {machine_id} {name} raw results",
-                    _load_yaml(
-                        _safe_file(
-                            root,
-                            locked_profile.get("workload"),
-                            f"certification {machine_id} {name} workload",
-                        )[1],
-                        f"certification {machine_id} {name} workload",
-                    ),
+                    workload,
+                    supplemental_workload,
                 ),
                 reference,
                 f"certification {machine_id} {name}",

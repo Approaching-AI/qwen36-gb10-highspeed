@@ -306,7 +306,22 @@ def make_request(tmp_path: Path, *, state: str = "candidate") -> tuple[Path, Pat
         for profile, values in certification_values:
             raw_path = evidence / f"machine-{index + 1}-{profile}-raw.json"
             raw_path.write_text(
-                json.dumps({"core": _rows(*values)}) + "\n",
+                json.dumps(
+                    {
+                        "core": _rows(*values),
+                        "supplemental": (
+                            _rows(
+                                25.0,
+                                800.0,
+                                55.0,
+                                request_count=1,
+                            )
+                            if profile == "cache-on"
+                            else None
+                        ),
+                    }
+                )
+                + "\n",
                 encoding="utf-8",
             )
             environment_path = (
@@ -660,6 +675,83 @@ def test_final_release_verifier_rejects_rows_outside_locked_workload_coverage(
     with pytest.raises(
         verifier.FinalReleaseVerificationError,
         match="workload coverage",
+    ):
+        verifier.verify_final_release(paths["lock"], root)
+
+
+@pytest.mark.parametrize("mutation", ("missing", "malformed"))
+def test_final_release_verifier_rejects_invalid_certification_supplemental(
+    tmp_path: Path,
+    mutation: str,
+) -> None:
+    materializer = load_tool("materialize_release")
+    verifier = load_tool("verify_final_release")
+    root, request = make_request(tmp_path, state="final")
+    paths = materializer.materialize_release(
+        request,
+        root,
+        root / "releases/v1.0.0",
+    )
+    lock = yaml.safe_load(paths["lock"].read_text(encoding="utf-8"))
+    machine = lock["provenance"]["certification"][0]
+    profile = machine["profiles"]["cache-on"]
+    old_raw_relative = profile["raw_results"]
+    old_raw_path = root / old_raw_relative
+    raw = json.loads(old_raw_path.read_text(encoding="utf-8"))
+    if mutation == "missing":
+        raw.pop("supplemental")
+    else:
+        raw["supplemental"] = {"round": 1}
+    raw_content = (json.dumps(raw, sort_keys=True, indent=2) + "\n").encode()
+    raw_digest = sha256(raw_content).hexdigest()
+    raw_basename = old_raw_path.name.split("-", 1)[1]
+    raw_path = old_raw_path.with_name(f"{raw_digest}-{raw_basename}")
+    old_raw_path.unlink()
+    raw_path.write_bytes(raw_content)
+    raw_relative = raw_path.relative_to(root).as_posix()
+    profile.update({"raw_results": raw_relative, "raw_results_sha256": raw_digest})
+    raw_evidence = next(
+        item
+        for item in lock["provenance"]["evidence"]
+        if item["path"] == old_raw_relative
+    )
+    raw_evidence.update(
+        {"path": raw_relative, "sha256": raw_digest, "size": len(raw_content)}
+    )
+
+    old_machine_relative = machine["path"]
+    old_machine_path = root / old_machine_relative
+    document = json.loads(old_machine_path.read_text(encoding="utf-8"))
+    document["profiles"] = machine["profiles"]
+    machine_content = (
+        json.dumps(document, sort_keys=True, indent=2) + "\n"
+    ).encode()
+    machine_digest = sha256(machine_content).hexdigest()
+    machine_basename = old_machine_path.name.split("-", 1)[1]
+    machine_path = old_machine_path.with_name(
+        f"{machine_digest}-{machine_basename}"
+    )
+    old_machine_path.unlink()
+    machine_path.write_bytes(machine_content)
+    machine_relative = machine_path.relative_to(root).as_posix()
+    machine.update({"path": machine_relative, "sha256": machine_digest})
+    machine_evidence = next(
+        item
+        for item in lock["provenance"]["evidence"]
+        if item["path"] == old_machine_relative
+    )
+    machine_evidence.update(
+        {
+            "path": machine_relative,
+            "sha256": machine_digest,
+            "size": len(machine_content),
+        }
+    )
+    _write_yaml(paths["lock"], lock)
+
+    with pytest.raises(
+        verifier.FinalReleaseVerificationError,
+        match="supplemental",
     ):
         verifier.verify_final_release(paths["lock"], root)
 
@@ -1202,6 +1294,41 @@ def test_materialization_rejects_raw_rows_outside_locked_workload_coverage(
 
     with pytest.raises(tool.MaterializationError, match="workload coverage"):
         tool.materialize_release(request, root, root / ".data/coverage")
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ("extra-request", "boolean-request"),
+)
+def test_materialization_rejects_invalid_certification_supplemental_coverage(
+    tmp_path: Path,
+    mutation: str,
+) -> None:
+    tool = load_tool("materialize_release")
+    root, request = make_request(tmp_path, state="final")
+    request_data = yaml.safe_load(request.read_text(encoding="utf-8"))
+    evidence_path = root / request_data["certification_evidence"][0]
+    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+    raw_path = root / evidence["profiles"]["cache-on"]["raw_results"]
+    raw = json.loads(raw_path.read_text(encoding="utf-8"))
+    supplemental = raw["supplemental"]
+    assert isinstance(supplemental, list)
+    if mutation == "extra-request":
+        supplemental.append(
+            {
+                "round": 1,
+                "request": 1,
+                "ttft_ms": 25.0,
+                "prefill_tps": 800.0,
+                "decode_tps": 55.0,
+            }
+        )
+    else:
+        supplemental[0]["request"] = True
+    raw_path.write_text(json.dumps(raw) + "\n", encoding="utf-8")
+
+    with pytest.raises(tool.MaterializationError, match="supplemental"):
+        tool.materialize_release(request, root, root / "releases/v1.0.0")
 
 
 def test_materialization_rejects_non_candidate_signing_identity(

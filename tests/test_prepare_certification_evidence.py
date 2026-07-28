@@ -308,7 +308,21 @@ def evidence_fixture(tmp_path: Path) -> EvidenceFixture:
                     }
                     for round_number in (1, 2, 3)
                     for request_number in (0, 1)
-                ]
+                ],
+                "supplemental": (
+                    [
+                        {
+                            "round": round_number,
+                            "request": 0,
+                            "ttft_ms": 25.0,
+                            "prefill_tps": 800.0,
+                            "decode_tps": 55.0,
+                        }
+                        for round_number in (1, 2, 3)
+                    ]
+                    if name == "cache-on"
+                    else None
+                ),
             },
         )
         first_environment = first_run / "environment.json"
@@ -386,7 +400,20 @@ def evidence_fixture(tmp_path: Path) -> EvidenceFixture:
                 for round_number in (1, 2, 3)
                 for request_number in (0, 1)
             ],
-            supplemental_rows=None,
+            supplemental_rows=(
+                [
+                    {
+                        "round": round_number,
+                        "request": 0,
+                        "ttft_ms": 25.0,
+                        "prefill_tps": 800.0,
+                        "decode_tps": 55.0,
+                    }
+                    for round_number in (1, 2, 3)
+                ]
+                if name == "cache-on"
+                else None
+            ),
             evaluation=None,
             status="REPRODUCED",
         )
@@ -666,7 +693,7 @@ def test_rejects_second_raw_hash_equal_to_first_machine(
     _assert_rejected(evidence_fixture, "raw results.*distinct")
 
 
-def test_rejects_duplicate_second_machine_raw_hashes(
+def test_rejects_cache_on_results_claimed_as_cache_off(
     evidence_fixture: EvidenceFixture,
 ) -> None:
     cache_on_raw = (
@@ -684,7 +711,7 @@ def test_rejects_duplicate_second_machine_raw_hashes(
     )
     _write_candidate_and_run_locks(evidence_fixture, raw_lock)
 
-    _assert_rejected(evidence_fixture, "raw results.*distinct")
+    _assert_rejected(evidence_fixture, "supplemental")
 
 
 def test_rejects_overflowing_candidate_numeric_value(
@@ -1033,9 +1060,13 @@ def test_rejects_overflowing_raw_benchmark_values(
         for round_number in (1, 2, 3)
     ]
     rows[0][field] = value
+    raw_results = _read_json(
+        evidence_fixture.cache_on_run / "raw-results.json"
+    )
+    raw_results["core"] = rows
     _write_json(
         evidence_fixture.cache_on_run / "raw-results.json",
-        {"core": rows},
+        raw_results,
     )
 
     _assert_rejected(evidence_fixture, "raw results")
@@ -1059,9 +1090,13 @@ def test_rejects_raw_benchmark_with_wrong_round_set(
         }
         for round_number in rounds
     ]
+    raw_results = _read_json(
+        evidence_fixture.cache_on_run / "raw-results.json"
+    )
+    raw_results["core"] = rows
     _write_json(
         evidence_fixture.cache_on_run / "raw-results.json",
-        {"core": rows},
+        raw_results,
     )
     _assert_rejected(evidence_fixture, "exactly.*rounds")
 
@@ -1103,6 +1138,49 @@ def test_preparation_rejects_rows_outside_locked_workload_coverage(
 
 
 @pytest.mark.parametrize(
+    ("profile", "mutation"),
+    (
+        ("cache-on", "missing"),
+        ("cache-on", "duplicate"),
+        ("cache-off", "unexpected"),
+    ),
+    ids=("cache-on-missing", "cache-on-duplicate", "cache-off-unexpected"),
+)
+def test_preparation_binds_certification_supplemental_rows_to_profile(
+    evidence_fixture: EvidenceFixture,
+    profile: str,
+    mutation: str,
+) -> None:
+    path = (
+        evidence_fixture.cache_on_run
+        if profile == "cache-on"
+        else evidence_fixture.cache_off_run
+    ) / "raw-results.json"
+    document = _read_json(path)
+    if mutation == "missing":
+        document.pop("supplemental")
+    elif mutation == "duplicate":
+        supplemental = document["supplemental"]
+        assert isinstance(supplemental, list)
+        document["supplemental"] = [
+            supplemental[0], supplemental[0], *supplemental[2:]
+        ]
+    else:
+        document["supplemental"] = [
+            {
+                "round": 1,
+                "request": 0,
+                "ttft_ms": 25.0,
+                "prefill_tps": 800.0,
+                "decode_tps": 55.0,
+            }
+        ]
+    _write_json(path, document)
+
+    _assert_rejected(evidence_fixture, "supplemental")
+
+
+@pytest.mark.parametrize(
     "ttft_values",
     (
         (90.0, 100.0, 110.0),
@@ -1125,9 +1203,13 @@ def test_rejects_raw_benchmark_that_does_not_reproduce_candidate(
         for round_number, ttft in zip((1, 2, 3), ttft_values, strict=True)
         for request_number in (0, 1)
     ]
+    raw_results = _read_json(
+        evidence_fixture.cache_on_run / "raw-results.json"
+    )
+    raw_results["core"] = rows
     _write_json(
         evidence_fixture.cache_on_run / "raw-results.json",
-        {"core": rows},
+        raw_results,
     )
     _assert_rejected(evidence_fixture, "raw results.*REPRODUCED")
 

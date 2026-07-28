@@ -67,6 +67,35 @@ def validate_workload_coverage(
         )
 
 
+def validate_certification_supplemental(
+    profile: str,
+    raw_results: Mapping[str, object],
+    supplemental_workload: object | None,
+) -> None:
+    """Bind formal cache-on supplemental rows to its locked workload."""
+    supplemental = raw_results.get("supplemental")
+    if profile == "cache-on":
+        if not isinstance(supplemental, list):
+            raise CertificationValidationError(
+                "cache-on certification supplemental must be a row list"
+            )
+        if supplemental_workload is None:
+            raise CertificationValidationError(
+                "cache-on certification supplemental workload is missing"
+            )
+        validate_workload_coverage(supplemental_workload, supplemental)
+        return
+    if profile == "cache-off":
+        if supplemental is not None:
+            raise CertificationValidationError(
+                "cache-off certification supplemental must be null or absent"
+            )
+        return
+    raise CertificationValidationError(
+        "certification profile must be cache-on or cache-off"
+    )
+
+
 def validate_certification_host(
     host: Mapping[str, Any],
     hardware: Mapping[str, Any],

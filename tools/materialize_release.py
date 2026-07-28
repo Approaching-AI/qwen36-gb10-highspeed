@@ -18,6 +18,7 @@ import yaml
 from qwen36_repro.certification import (
     CertificationValidationError,
     validate_certification_host,
+    validate_certification_supplemental,
     validate_workload_coverage,
 )
 from qwen36_repro.lockfile import (
@@ -272,6 +273,14 @@ def _raw_rows(
     raw = _read_json(path, f"{profile} raw results")
     if isinstance(raw, dict):
         raw = raw.get("core")
+    return _row_list(raw, profile, workload)
+
+
+def _row_list(
+    raw: object,
+    profile: str,
+    workload: object,
+) -> list[dict[str, float]]:
     if not isinstance(raw, list) or not raw or not all(
         isinstance(item, dict) for item in raw
     ):
@@ -290,6 +299,30 @@ def _raw_rows(
             f"{profile} raw results workload coverage is invalid"
         ) from error
     return rows  # type: ignore[return-value]
+
+
+def _certification_raw_rows(
+    path: Path,
+    profile: str,
+    workload: object,
+    supplemental_workload: object | None,
+) -> list[dict[str, float]]:
+    raw = _read_json(path, f"{profile} raw results")
+    if not isinstance(raw, dict):
+        raise MaterializationError(
+            f"{profile} certification raw results must be an object"
+        )
+    try:
+        validate_certification_supplemental(
+            profile,
+            raw,
+            supplemental_workload,
+        )
+    except CertificationValidationError as error:
+        raise MaterializationError(
+            f"{profile} certification supplemental coverage is invalid"
+        ) from error
+    return _row_list(raw.get("core"), profile, workload)
 
 
 def _reference(rows: list[dict[str, float]], profile: str) -> dict[str, float]:
@@ -990,13 +1023,29 @@ def _certification(
                 f"certification {machine_id} {name} workload",
             )
             del workload_relative
-            rows = _raw_rows(
+            supplemental_workload: object | None = None
+            if name == "cache-on":
+                (
+                    supplemental_relative,
+                    supplemental_path,
+                ) = _repository_path(
+                    root,
+                    locked_profile.get("supplemental_workload"),
+                    f"certification {machine_id} cache-on supplemental workload",
+                )
+                del supplemental_relative
+                supplemental_workload = _load_yaml(
+                    supplemental_path,
+                    f"certification {machine_id} cache-on supplemental workload",
+                )
+            rows = _certification_raw_rows(
                 raw_path,
-                f"{machine_id} {name}",
+                name,
                 _load_yaml(
                     workload_path,
                     f"certification {machine_id} {name} workload",
                 ),
+                supplemental_workload,
             )
             reference = locked_profile["reference"]
             evaluation = evaluate(
