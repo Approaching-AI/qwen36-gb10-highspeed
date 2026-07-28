@@ -93,6 +93,15 @@ def test_candidate_is_manual_protected_and_runs_only_on_gb10() -> None:
         assert int(job["timeout-minutes"]) > 0
 
 
+def test_candidate_uses_a_lowercase_oci_repository_name() -> None:
+    workflow = load_workflow("candidate.yml")
+    candidate = workflow["jobs"]["candidate"]
+
+    assert candidate["env"]["IMAGE_REF"] == (
+        "ghcr.io/approaching-ai/qwen36-gb10"
+    )
+
+
 def test_final_release_is_tag_only_and_never_uses_the_gb10_runner() -> None:
     workflow = load_workflow("release.yml")
     triggers = workflow["on"]
