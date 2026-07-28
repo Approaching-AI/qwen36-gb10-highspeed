@@ -137,7 +137,23 @@ jobs:
           provenance: false
           sbom: false
 
+      - name: Use verified preinstalled Cosign
+        id: cosign
+        env:
+          COSIGN_SHA256: 2cbcea1873ad76274c3f241ef175d204654e3aac3e73e6ec4504e5227015cb0a
+        run: |
+          set -euo pipefail
+          cosign_path="$HOME/.local/bin/cosign"
+          if [[ -x "$cosign_path" ]] \
+            && [[ "$(sha256sum "$cosign_path" | awk '{print $1}')" == "$COSIGN_SHA256" ]]; then
+            dirname "$cosign_path" >> "$GITHUB_PATH"
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install Cosign
+        if: steps.cosign.outputs.available != 'true'
         uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac
 
       - name: Sign image with keyless OIDC
