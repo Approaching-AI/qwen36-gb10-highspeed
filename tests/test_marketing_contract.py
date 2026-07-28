@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import hashlib
+import json
 from pathlib import Path
 import shutil
 import struct
@@ -35,16 +36,127 @@ def isolated_marketing_root(tmp_path: Path) -> Path:
     root = tmp_path / "repository"
     manifest_path = root / "marketing/repository.yaml"
     manifest_path.parent.mkdir(parents=True)
-    shutil.copy2("marketing/repository.yaml", manifest_path)
-    for readme in ("README.md", "README.zh-CN.md"):
-        shutil.copy2(readme, root / readme)
-    candidate = Path(
-        "validation/private-reference/20260714T134918Z-eb706d230c41/candidate.json"
-    )
+    candidate = "validation/private-reference/test-candidate/candidate.json"
+    cache_on = {
+        "decode_tps": 74.59870249548247,
+        "prefill_tps": 4262.99409807642,
+        "ttft_ms": 24815.927533000002,
+    }
+    cache_on_hit = {
+        "decode_tps": 73.80338834423567,
+        "prefill_tps": 8294.742187483806,
+        "ttft_ms": 7900.908614000001,
+    }
+    cache_off = {
+        "decode_tps": 74.07958192761424,
+        "prefill_tps": 4226.181122428368,
+        "ttft_ms": 25057.3594175,
+    }
+    manifest = {
+        "schema_version": 1,
+        "state": "pre-release",
+        "release": "UNRELEASED",
+        "model": "Qwen3.6-35B-A3B",
+        "draft_model": "Qwen3.6-35B-A3B-DFlash",
+        "precision": "BF16",
+        "description": (
+            "Reproducible full-BF16 Qwen3.6-35B-A3B inference on NVIDIA GB10 / "
+            "DGX Spark, powered by tuned SGLang and DFlash."
+        ),
+        "topics": [
+            "qwen3-6",
+            "qwen",
+            "dgx-spark",
+            "nvidia-gb10",
+            "sglang",
+            "speculative-decoding",
+            "dflash",
+            "local-llm",
+            "llm-inference",
+            "reproducible-benchmark",
+            "arm64",
+            "benchmark",
+        ],
+        "reference": {
+            "certification_level": "PRIVATE_REFERENCE_VALIDATED",
+            "candidate": candidate,
+            "cache_on": cache_on,
+            "cache_on_hit": cache_on_hit,
+            "cache_off": cache_off,
+        },
+        "social_preview": {
+            "source": "assets/social-preview.svg",
+            "image": "assets/social-preview.png",
+            "width": 1280,
+            "height": 640,
+        },
+    }
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     candidate_copy = root / candidate
     candidate_copy.parent.mkdir(parents=True)
-    shutil.copy2(candidate, candidate_copy)
+    candidate_copy.write_text(
+        json.dumps(
+            {
+                "status": "PRIVATE_REFERENCE_VALIDATED",
+                "profiles": [
+                    {
+                        "profile": "cache-on",
+                        "evaluation": {"medians": cache_on},
+                        "supplemental_evaluation": {"medians": cache_on_hit},
+                    },
+                    {
+                        "profile": "cache-off",
+                        "evaluation": {"medians": cache_off},
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    rows = "\n".join(
+        (
+            _released_row("cache-on", "cold-cache core workload", cache_on),
+            _released_row(
+                "cache-on-hit", "primed-prefix supplemental workload", cache_on_hit
+            ),
+            _released_row("cache-off", "uncached cold requests", cache_off),
+        )
+    )
+    candidate_dir = Path(candidate).parent.as_posix()
+    (root / "README.md").write_text(
+        "# Qwen3.6-35B-A3B on NVIDIA GB10\n\n"
+        f"{rows}\n\n"
+        f"[candidate summary]({candidate_dir}/report.md)\n"
+        f"[cache-on]({candidate_dir}/cache-on/raw-results.json)\n"
+        f"[cache-on-hit]({candidate_dir}/cache-on/cache-hit-raw.json)\n"
+        f"[cache-off]({candidate_dir}/cache-off/raw-results.json)\n",
+        encoding="utf-8",
+    )
+    (root / "README.zh-CN.md").write_text(
+        "# Qwen3.6-35B-A3B on NVIDIA GB10\n",
+        encoding="utf-8",
+    )
     return root
+
+
+def test_isolated_marketing_root_is_pre_release_when_live_manifest_is_released(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original_copy2 = shutil.copy2
+
+    def copy_with_released_live_manifest(source: object, destination: object, *args: object, **kwargs: object) -> str:
+        if Path(source) == Path("marketing/repository.yaml"):
+            Path(destination).write_text(
+                yaml.safe_dump({"state": "released"}), encoding="utf-8"
+            )
+            return str(destination)
+        return str(original_copy2(source, destination, *args, **kwargs))
+
+    monkeypatch.setattr(shutil, "copy2", copy_with_released_live_manifest)
+
+    root = isolated_marketing_root(tmp_path)
+
+    assert load_manifest(root)["state"] == "pre-release"
 
 
 def released_marketing_root(tmp_path: Path) -> Path:
@@ -584,10 +696,9 @@ def test_readme_reference_evidence_links_must_match_candidate_path(
     checker = load_checker()
     root = isolated_marketing_root(tmp_path)
     readme = root / "README.md"
-    raw_results = (
-        "validation/private-reference/20260714T134918Z-eb706d230c41/"
-        "cache-on/cache-hit-raw.json"
-    )
+    reference = load_manifest(root)["reference"]
+    assert isinstance(reference, dict)
+    raw_results = f"{Path(str(reference['candidate'])).parent.as_posix()}/cache-on/cache-hit-raw.json"
     readme.write_text(
         readme.read_text(encoding="utf-8").replace(raw_results, "missing.json"),
         encoding="utf-8",
