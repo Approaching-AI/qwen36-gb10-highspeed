@@ -46,6 +46,70 @@ def isolated_marketing_root(tmp_path: Path) -> Path:
     return root
 
 
+def released_marketing_root(tmp_path: Path) -> Path:
+    root = isolated_marketing_root(tmp_path)
+    assets = root / "assets"
+    assets.mkdir()
+    for name in ("social-preview.svg", "social-preview.png"):
+        shutil.copy2(Path("assets") / name, assets / name)
+
+    manifest = load_manifest(root)
+    manifest["state"] = "released"
+    manifest["release"] = "v1.0.0"
+    reference = manifest["reference"]
+    assert isinstance(reference, dict)
+    reference.clear()
+    reference.update(
+        {
+            "certification_level": "REPRODUCED_ON_SECOND_GB10",
+            "release_lock": "releases/v1.0.0/release-lock.yaml",
+            "cache_on": {
+                "decode_tps": 74.6,
+                "prefill_tps": 4263.0,
+                "ttft_ms": 24815.9,
+            },
+            "cache_on_hit": {
+                "decode_tps": 73.8,
+                "prefill_tps": 8294.7,
+                "ttft_ms": 7900.9,
+            },
+            "cache_off": {
+                "decode_tps": 74.1,
+                "prefill_tps": 4226.2,
+                "ttft_ms": 25057.4,
+            },
+        }
+    )
+    write_manifest(root, manifest)
+    (root / "STABLE_RELEASE").write_text("v1.0.0\n", encoding="utf-8")
+
+    lock_path = root / "releases/v1.0.0/release-lock.yaml"
+    lock_path.parent.mkdir(parents=True)
+    lock_path.write_text(
+        yaml.safe_dump(
+            {
+                "release_state": "final",
+                "provenance": {
+                    "certification": [
+                        {"machine_id": "reference-gb10"},
+                        {"machine_id": "test15-gb10"},
+                    ]
+                },
+                "profiles": {
+                    "cache-on": {
+                        "reference": reference["cache_on"],
+                        "supplemental_result": reference["cache_on_hit"],
+                    },
+                    "cache-off": {"reference": reference["cache_off"]},
+                },
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    return root
+
+
 def load_manifest(root: Path) -> dict[str, object]:
     return yaml.safe_load(
         (root / "marketing/repository.yaml").read_text(encoding="utf-8")
@@ -213,6 +277,44 @@ def test_pre_release_requires_reference_certification(tmp_path: Path) -> None:
     write_manifest(root, manifest)
 
     assert "pre-release reference certification is not validated" in checker.find_violations(root)
+
+
+def test_released_marketing_is_bound_to_the_final_two_machine_lock(
+    tmp_path: Path,
+) -> None:
+    checker = load_checker()
+    root = released_marketing_root(tmp_path)
+
+    assert checker.find_violations(root) == []
+
+    manifest = load_manifest(root)
+    reference = manifest["reference"]
+    assert isinstance(reference, dict)
+    cache_on = reference["cache_on"]
+    assert isinstance(cache_on, dict)
+    cache_on["decode_tps"] = 80.0
+    write_manifest(root, manifest)
+
+    assert any(
+        "final release reference" in violation
+        for violation in checker.find_violations(root)
+    )
+
+
+def test_released_marketing_rejects_an_invalid_release_lock_path_without_crashing(
+    tmp_path: Path,
+) -> None:
+    checker = load_checker()
+    root = released_marketing_root(tmp_path)
+    manifest = load_manifest(root)
+    reference = manifest["reference"]
+    assert isinstance(reference, dict)
+    reference["release_lock"] = "\x00"
+    write_manifest(root, manifest)
+
+    assert "reference release lock path must be repository-relative" in checker.find_violations(
+        root
+    )
 
 
 def test_description_and_topics_must_be_canonical(tmp_path: Path) -> None:

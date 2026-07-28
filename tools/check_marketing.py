@@ -175,15 +175,91 @@ def _svg_is_canonical(path: Path) -> bool:
 def _safe_repository_path(root: Path, value: object) -> Path | None:
     if not isinstance(value, str) or not value:
         return None
+    if any(ord(character) < 32 or ord(character) == 127 for character in value):
+        return None
     path = Path(value)
     if path.is_absolute() or ".." in path.parts:
         return None
-    resolved = (root / path).resolve()
+    try:
+        resolved = (root / path).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
     try:
         resolved.relative_to(root)
     except ValueError:
         return None
     return resolved
+
+
+def _released_reference_violations(root: Path, manifest: dict[str, object]) -> list[str]:
+    violations: list[str] = []
+    try:
+        stable = (root / "STABLE_RELEASE").read_text(encoding="utf-8").strip()
+    except OSError:
+        stable = ""
+    if not stable or manifest["release"] != stable:
+        violations.append("released marketing must match STABLE_RELEASE")
+
+    raw_reference = manifest["reference"]
+    reference = raw_reference if isinstance(raw_reference, dict) else {}
+    if reference.get("certification_level") != "REPRODUCED_ON_SECOND_GB10":
+        violations.append("released marketing certification is not two-machine reproduced")
+    if set(reference) != {
+        "certification_level",
+        "release_lock",
+        "cache_on",
+        "cache_on_hit",
+        "cache_off",
+    }:
+        violations.append("released marketing reference fields are not canonical")
+
+    lock_path = _safe_repository_path(root, reference.get("release_lock"))
+    if lock_path is None:
+        violations.append("reference release lock path must be repository-relative")
+        return violations
+    if not lock_path.is_file():
+        violations.append("reference release lock is missing")
+        return violations
+    try:
+        raw_lock = yaml.safe_load(lock_path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        raw_lock = None
+    if not isinstance(raw_lock, dict):
+        violations.append("released marketing requires a two-machine final lock")
+        return violations
+
+    provenance = raw_lock.get("provenance")
+    certification = provenance.get("certification") if isinstance(provenance, dict) else None
+    if (
+        raw_lock.get("release_state") != "final"
+        or not isinstance(certification, list)
+        or len(certification) < 2
+    ):
+        violations.append("released marketing requires a two-machine final lock")
+
+    profiles = raw_lock.get("profiles")
+    profiles = profiles if isinstance(profiles, dict) else {}
+    for profile, key in (("cache-on", "cache_on"), ("cache-off", "cache_off")):
+        locked_profile = profiles.get(profile)
+        locked_reference = (
+            locked_profile.get("reference")
+            if isinstance(locked_profile, dict)
+            else None
+        )
+        if locked_reference != reference.get(key):
+            violations.append(
+                f"{profile} final release reference differs from marketing"
+            )
+
+    cache_on = profiles.get("cache-on")
+    supplemental_result = (
+        cache_on.get("supplemental_result") if isinstance(cache_on, dict) else None
+    )
+    if supplemental_result != reference.get("cache_on_hit"):
+        violations.append(
+            "cache-on-hit final release reference differs from marketing"
+        )
+    return violations
 
 
 def find_violations(root: Path) -> list[str]:
@@ -285,7 +361,9 @@ def find_violations(root: Path) -> list[str]:
                 "README reference-performance evidence links do not match "
                 "marketing manifest"
             )
-    elif state != "released":
+    elif state == "released":
+        violations.extend(_released_reference_violations(root, manifest))
+    else:
         violations.append("marketing state must be pre-release or released")
 
     for readme in ("README.md", "README.zh-CN.md"):
