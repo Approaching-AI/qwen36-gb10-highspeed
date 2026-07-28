@@ -7,6 +7,7 @@ import shutil
 import struct
 import sys
 
+import pytest
 import yaml
 
 
@@ -110,6 +111,102 @@ def released_marketing_root(tmp_path: Path) -> Path:
     return root
 
 
+def _released_row(
+    profile: str, cache_semantics: str, metrics: object
+) -> str:
+    assert isinstance(metrics, dict)
+    return (
+        f"| `{profile}` | {cache_semantics} | "
+        f"{float(metrics['ttft_ms']) / 1000:.2f} s | "
+        f"{float(metrics['prefill_tps']):,.0f} tok/s | "
+        f"**{float(metrics['decode_tps']):.1f} tok/s** |"
+    )
+
+
+def write_final_public_surfaces(root: Path) -> None:
+    manifest = load_manifest(root)
+    reference = manifest["reference"]
+    assert isinstance(reference, dict)
+    release_lock = reference["release_lock"]
+    assert isinstance(release_lock, str)
+    cache_on = reference["cache_on"]
+    cache_on_hit = reference["cache_on_hit"]
+    cache_off = reference["cache_off"]
+    assert isinstance(cache_on, dict)
+    rounded_decode = round(float(cache_on["decode_tps"]), 1)
+    speed = "74+" if rounded_decode >= 74.0 else f"{rounded_decode:.1f}"
+
+    english_rows = "\n".join(
+        (
+            _released_row("cache-on", "cold-cache core workload", cache_on),
+            _released_row(
+                "cache-on-hit", "primed-prefix supplemental workload", cache_on_hit
+            ),
+            _released_row("cache-off", "uncached cold requests", cache_off),
+        )
+    )
+    (root / "README.md").write_text(
+        "[English](README.md) | [简体中文](README.zh-CN.md)\n\n"
+        f"# Qwen3.6-35B-A3B at {speed} tok/s on a single NVIDIA GB10\n\n"
+        "Full-BF16 Qwen3.6-35B-A3B inference with a tuned SGLang runtime, "
+        "Qwen3.6-35B-A3B-DFlash speculative decoding, a signed image, and "
+        "independent reproduction on two NVIDIA GB10 systems.\n\n"
+        "> **Reproduced on two independent NVIDIA GB10 systems.** `v1.0.0` "
+        "binds the source commit, signed image digest, model files, profiles, "
+        "workload, raw rounds, and both-machine evidence.\n\n"
+        "`REPRODUCED_ON_SECOND_GB10` · `v1.0.0`\n\n"
+        "## Reference Performance\n\n"
+        "| Profile | Cache semantics | TTFT | Prefill | Decode |\n"
+        "| --- | --- | ---: | ---: | ---: |\n"
+        f"{english_rows}\n\n"
+        f"[Final release lock evidence]({release_lock})\n\n"
+        "## Evidence, not screenshots\n",
+        encoding="utf-8",
+    )
+    chinese_rows = "\n".join(
+        (
+            _released_row("cache-on", "冷缓存核心 workload", cache_on),
+            _released_row("cache-on-hit", "已预热前缀补充 workload", cache_on_hit),
+            _released_row("cache-off", "无缓存冷请求", cache_off),
+        )
+    )
+    (root / "README.zh-CN.md").write_text(
+        "[English](README.md) | [简体中文](README.zh-CN.md)\n\n"
+        f"# 单台 NVIDIA GB10 以 {speed} tok/s 运行 Qwen3.6-35B-A3B\n\n"
+        "> **已在两台独立 NVIDIA GB10 上完成复现。** `v1.0.0` 锁定源码 commit、"
+        "签名镜像 digest、模型文件、profiles、workload、原始轮次和双机证据。\n\n"
+        "`REPRODUCED_ON_SECOND_GB10` · `v1.0.0`\n\n"
+        "## 参考性能\n\n"
+        "| Profile | 缓存语义 | TTFT | Prefill | Decode |\n"
+        "| --- | --- | ---: | ---: | ---: |\n"
+        f"{chinese_rows}\n\n"
+        f"[正式 release-lock 证据]({release_lock})\n\n"
+        "## 证据，而非截图\n",
+        encoding="utf-8",
+    )
+    svg_path = root / "assets/social-preview.svg"
+    svg_path.write_text(
+        svg_path.read_text(encoding="utf-8").replace(
+            "Auditable · Evidence-backed · Release certification in progress",
+            "Signed · Auditable · Reproduced on two GB10 systems",
+        ).replace(
+            "Full-BF16 inference at 74 plus tokens per second, with a validated private reference and release certification in progress.",
+            "Full-BF16 inference with a signed image and independent reproduction on two GB10 systems.",
+        ).replace(
+            "PRIVATE REFERENCE VALIDATED  ·  ONE-COMMAND WORKFLOW · FORMAL RELEASE PENDING",
+            "SIGNED IMAGE  ·  ONE-COMMAND WORKFLOW · TWO-MACHINE REPRODUCED",
+        ),
+        encoding="utf-8",
+    )
+    renderer = load_renderer()
+    png_path = root / "assets/social-preview.png"
+    png_path.write_bytes(
+        renderer.embed_source_hash(
+            png_path.read_bytes(), hashlib.sha256(svg_path.read_bytes()).hexdigest()
+        )
+    )
+
+
 def load_manifest(root: Path) -> dict[str, object]:
     return yaml.safe_load(
         (root / "marketing/repository.yaml").read_text(encoding="utf-8")
@@ -200,9 +297,33 @@ def test_social_preview_has_exact_dimensions_and_complete_model_name() -> None:
 
 def test_social_preview_copy_is_truthful_for_pre_release() -> None:
     svg = Path("assets/social-preview.svg").read_text(encoding="utf-8")
-    assert "Auditable · Evidence-backed · Release certification in progress" in svg
-    assert "Signed" not in svg
-    assert "REPRODUCTION" not in svg
+    state = yaml.safe_load(
+        Path("marketing/repository.yaml").read_text(encoding="utf-8")
+    )["state"]
+    if state == "pre-release":
+        assert "Auditable · Evidence-backed · Release certification in progress" in svg
+        assert "Signed" not in svg
+        assert "REPRODUCTION" not in svg
+    else:
+        assert state == "released"
+        assert "Signed · Auditable · Reproduced on two GB10 systems" in svg
+        for stale in (
+            "Release certification in progress",
+            "PRIVATE REFERENCE VALIDATED",
+            "FORMAL RELEASE PENDING",
+        ):
+            assert stale not in svg
+
+
+def test_released_title_uses_the_rounded_decode_threshold() -> None:
+    checker = load_checker()
+
+    assert checker._released_title(73.96, chinese=False) == (
+        "# Qwen3.6-35B-A3B at 74+ tok/s on a single NVIDIA GB10"
+    )
+    assert checker._released_title(73.94, chinese=True) == (
+        "# 单台 NVIDIA GB10 以 73.9 tok/s 运行 Qwen3.6-35B-A3B"
+    )
 
 
 def test_marketing_checker_requires_manifest_referenced_social_preview_assets(
@@ -284,6 +405,7 @@ def test_released_marketing_is_bound_to_the_final_two_machine_lock(
 ) -> None:
     checker = load_checker()
     root = released_marketing_root(tmp_path)
+    write_final_public_surfaces(root)
 
     assert checker.find_violations(root) == []
 
@@ -301,6 +423,60 @@ def test_released_marketing_is_bound_to_the_final_two_machine_lock(
     )
 
 
+def test_released_marketing_rejects_stale_pre_release_public_surfaces(
+    tmp_path: Path,
+) -> None:
+    checker = load_checker()
+    root = released_marketing_root(tmp_path)
+
+    violations = checker.find_violations(root)
+
+    for expected in (
+        "README.md final release copy does not match marketing manifest",
+        "README.zh-CN.md final release copy does not match marketing manifest",
+        "social preview does not claim two-machine reproduction",
+    ):
+        assert expected in violations
+
+    write_final_public_surfaces(root)
+    assert checker.find_violations(root) == []
+
+
+@pytest.mark.parametrize(
+    ("relative", "old", "new", "expected"),
+    (
+        (
+            "README.md",
+            "Reproduced on two independent NVIDIA GB10 systems.",
+            "Reproduced on one NVIDIA GB10 system.",
+            "README.md final release copy does not match marketing manifest",
+        ),
+        (
+            "README.zh-CN.md",
+            "已在两台独立 NVIDIA GB10 上完成复现。",
+            "已在一台 NVIDIA GB10 上完成复现。",
+            "README.zh-CN.md final release copy does not match marketing manifest",
+        ),
+        (
+            "assets/social-preview.svg",
+            "Signed · Auditable · Reproduced on two GB10 systems",
+            "Auditable · Evidence-backed · Release certification in progress",
+            "social preview does not claim two-machine reproduction",
+        ),
+    ),
+)
+def test_released_marketing_rejects_each_stale_public_surface_mutation(
+    tmp_path: Path, relative: str, old: str, new: str, expected: str
+) -> None:
+    checker = load_checker()
+    root = released_marketing_root(tmp_path)
+    write_final_public_surfaces(root)
+    path = root / relative
+    path.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+
+    assert expected in checker.find_violations(root)
+
+
 def test_released_marketing_rejects_an_invalid_release_lock_path_without_crashing(
     tmp_path: Path,
 ) -> None:
@@ -315,6 +491,30 @@ def test_released_marketing_rejects_an_invalid_release_lock_path_without_crashin
     assert "reference release lock path must be repository-relative" in checker.find_violations(
         root
     )
+
+
+@pytest.mark.parametrize(
+    ("relative", "expected"),
+    (
+        ("marketing/repository.yaml", "marketing manifest fields are not canonical"),
+        ("STABLE_RELEASE", "released marketing must match STABLE_RELEASE"),
+        (
+            "releases/v1.0.0/release-lock.yaml",
+            "released marketing requires a two-machine final lock",
+        ),
+        ("README.md", "README.md final release copy does not match marketing manifest"),
+        ("assets/social-preview.svg", "social preview SVG has wrong size or model name"),
+    ),
+)
+def test_malformed_public_marketing_inputs_produce_controlled_violations(
+    tmp_path: Path, relative: str, expected: str
+) -> None:
+    checker = load_checker()
+    root = released_marketing_root(tmp_path)
+    write_final_public_surfaces(root)
+    (root / relative).write_bytes(b"\xff")
+
+    assert expected in checker.find_violations(root)
 
 
 def test_description_and_topics_must_be_canonical(tmp_path: Path) -> None:

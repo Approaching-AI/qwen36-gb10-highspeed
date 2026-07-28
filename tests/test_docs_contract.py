@@ -372,8 +372,12 @@ def test_bilingual_contribution_path_is_safe_and_release_gated() -> None:
     assert "](.github/ISSUE_TEMPLATE/reproduction.yml)" in english_readme
     assert "Star 或 Watch" in chinese_readme
     assert "](.github/ISSUE_TEMPLATE/reproduction-zh-CN.yml)" in chinese_readme
-    assert "未来正式 tag 的命令" in chinese_readme
-    assert "`STABLE_RELEASE` 仍为 `UNRELEASED` 时不能运行" in chinese_readme
+    state = yaml.safe_load(Path("marketing/repository.yaml").read_text(encoding="utf-8"))["state"]
+    if state == "pre-release":
+        assert "未来正式 tag 的命令" in chinese_readme
+        assert "`STABLE_RELEASE` 仍为 `UNRELEASED` 时不能运行" in chinese_readme
+    else:
+        assert state == "released"
 
 
 def test_contribution_contract_helpers_reject_unsafe_mutations() -> None:
@@ -642,33 +646,57 @@ def test_readme_leads_with_marketing_and_trust_sections() -> None:
     assert isinstance(manifest, dict)
     reference = manifest["reference"]
     assert isinstance(reference, dict)
-    assert readme.startswith(
-        "[English](README.md) | [简体中文](README.zh-CN.md)\n\n"
-        "# Qwen3.6-35B-A3B on NVIDIA GB10\n"
-    )
-    assert re.findall(r"^## (.+)$", readme, flags=re.MULTILINE) == [
-        "Reference Performance",
-        "Quick Start",
-        "Why This Exists",
-        "What the Release Locks",
-        "Reproduction Standard",
-        "Community",
-        "Documentation",
-    ]
-    opening = readme[:2200]
-    for value in (
-        "PRIVATE_REFERENCE_VALIDATED",
-        "UNRELEASED",
-        "signed image",
-        "independent Test15",
-        "v1.0.0",
-        "Qwen3.6-35B-A3B",
-        "Qwen3.6-35B-A3B-DFlash",
-        "BF16",
-        "SGLang",
-        "FlashInfer",
-    ):
-        assert value in opening
+    assert readme.startswith("[English](README.md) | [简体中文](README.zh-CN.md)\n\n# ")
+    state = manifest["state"]
+    if state == "pre-release":
+        assert readme.startswith(
+            "[English](README.md) | [简体中文](README.zh-CN.md)\n\n"
+            "# Qwen3.6-35B-A3B on NVIDIA GB10\n"
+        )
+        assert re.findall(r"^## (.+)$", readme, flags=re.MULTILINE) == [
+            "Reference Performance",
+            "Quick Start",
+            "Why This Exists",
+            "What the Release Locks",
+            "Reproduction Standard",
+            "Community",
+            "Documentation",
+        ]
+        opening = readme[:2200]
+        for value in (
+            "PRIVATE_REFERENCE_VALIDATED",
+            "UNRELEASED",
+            "signed image",
+            "independent Test15",
+            "v1.0.0",
+            "Qwen3.6-35B-A3B",
+            "Qwen3.6-35B-A3B-DFlash",
+            "BF16",
+            "SGLang",
+            "FlashInfer",
+        ):
+            assert value in opening
+    else:
+        assert state == "released"
+        cache_on = reference["cache_on"]
+        assert isinstance(cache_on, dict)
+        rounded_decode = round(float(cache_on["decode_tps"]), 1)
+        speed = "74+" if rounded_decode >= 74.0 else f"{rounded_decode:.1f}"
+        assert f"# Qwen3.6-35B-A3B at {speed} tok/s on a single NVIDIA GB10" in readme
+        for value in (
+            "REPRODUCED_ON_SECOND_GB10",
+            str(manifest["release"]),
+            "two independent NVIDIA GB10 systems",
+            "Evidence, not screenshots",
+            str(reference["release_lock"]),
+        ):
+            assert value in readme
+        for stale in (
+            "UNRELEASED",
+            "PRIVATE_REFERENCE_VALIDATED",
+            "validation/private-reference/",
+        ):
+            assert stale not in readme
     for profile, key, semantics in (
         ("cache-on", "cache_on", "cold-cache core workload"),
         ("cache-on-hit", "cache_on_hit", "primed-prefix supplemental workload"),
@@ -683,25 +711,29 @@ def test_readme_leads_with_marketing_and_trust_sections() -> None:
             f"**{float(metrics['decode_tps']):.1f} tok/s** |"
         )
         assert row in readme
-    assert "one GB10" in readme
-    assert "not yet the final two-machine release claim" in readme
-    candidate = Path(str(reference["candidate"])).parent.as_posix()
-    assert f"[candidate summary]({candidate}/report.md)" in readme
-    for path in (
-        f"{candidate}/cache-on/raw-results.json",
-        f"{candidate}/cache-on/cache-hit-raw.json",
-        f"{candidate}/cache-off/raw-results.json",
-    ):
-        assert f"]({path})" in readme
-    assert fenced_code_blocks(readme)[0] == (
-        "git clone https://github.com/Approaching-AI/qwen36-gb10-highspeed.git\n"
-        "cd qwen36-gb10-highspeed\n"
-        "export QWEN36_POWER_SUPPLY_ATTESTED=1\n"
-        "./reproduce.sh cache-on --verify\n"
-        "./reproduce.sh cache-off --verify\n"
-    )
+    if state == "pre-release":
+        assert "one GB10" in readme
+        assert "not yet the final two-machine release claim" in readme
+        candidate = Path(str(reference["candidate"])).parent.as_posix()
+        assert f"[candidate summary]({candidate}/report.md)" in readme
+        for path in (
+            f"{candidate}/cache-on/raw-results.json",
+            f"{candidate}/cache-on/cache-hit-raw.json",
+            f"{candidate}/cache-off/raw-results.json",
+        ):
+            assert f"]({path})" in readme
+        assert fenced_code_blocks(readme)[0] == (
+            "git clone https://github.com/Approaching-AI/qwen36-gb10-highspeed.git\n"
+            "cd qwen36-gb10-highspeed\n"
+            "export QWEN36_POWER_SUPPLY_ATTESTED=1\n"
+            "./reproduce.sh cache-on --verify\n"
+            "./reproduce.sh cache-off --verify\n"
+        )
+    else:
+        assert f"]({reference['release_lock']})" in readme
     assert "Star or watch the repository" in readme
-    assert "cannot run while `STABLE_RELEASE` is `UNRELEASED`" in readme
+    if state == "pre-release":
+        assert "cannot run while `STABLE_RELEASE` is `UNRELEASED`" in readme
 
 
 def test_chinese_readme_matches_marketing_facts_and_commands() -> None:
@@ -714,36 +746,61 @@ def test_chinese_readme_matches_marketing_facts_and_commands() -> None:
     reference = manifest["reference"]
     assert isinstance(reference, dict)
 
-    assert readme.startswith(
-        "[English](README.md) | [简体中文](README.zh-CN.md)\n\n"
-        "# Qwen3.6-35B-A3B on NVIDIA GB10\n"
-    )
-    assert re.findall(r"^## (.+)$", readme, flags=re.MULTILINE) == [
-        "参考性能",
-        "快速开始",
-        "为什么做这个项目",
-        "正式版本锁定什么",
-        "复现标准",
-        "社区参与",
-        "文档",
-    ]
+    assert readme.startswith("[English](README.md) | [简体中文](README.zh-CN.md)\n\n# ")
+    state = manifest["state"]
+    if state == "pre-release":
+        assert readme.startswith(
+            "[English](README.md) | [简体中文](README.zh-CN.md)\n\n"
+            "# Qwen3.6-35B-A3B on NVIDIA GB10\n"
+        )
+        assert re.findall(r"^## (.+)$", readme, flags=re.MULTILINE) == [
+            "参考性能",
+            "快速开始",
+            "为什么做这个项目",
+            "正式版本锁定什么",
+            "复现标准",
+            "社区参与",
+            "文档",
+        ]
+    else:
+        assert state == "released"
+        cache_on = reference["cache_on"]
+        assert isinstance(cache_on, dict)
+        rounded_decode = round(float(cache_on["decode_tps"]), 1)
+        speed = "74+" if rounded_decode >= 74.0 else f"{rounded_decode:.1f}"
+        assert f"# 单台 NVIDIA GB10 以 {speed} tok/s 运行 Qwen3.6-35B-A3B" in readme
+        for value in (
+            "REPRODUCED_ON_SECOND_GB10",
+            str(manifest["release"]),
+            "两台独立 NVIDIA GB10",
+            "证据，而非截图",
+            str(reference["release_lock"]),
+        ):
+            assert value in readme
+        for stale in (
+            "UNRELEASED",
+            "PRIVATE_REFERENCE_VALIDATED",
+            "validation/private-reference/",
+        ):
+            assert stale not in readme
     assert fenced_code_blocks(readme)[0] == fenced_code_blocks(english)[0]
 
-    opening = readme[:2200]
-    for value in (
-        "Qwen3.6-35B-A3B-DFlash",
-        "BF16",
-        "PRIVATE_REFERENCE_VALIDATED",
-        "UNRELEASED",
-        "签名镜像",
-        "Test15",
-        "v1.0.0",
-        "SGLang",
-        "FlashInfer",
-        "单台 GB10",
-        "最终双机结论",
-    ):
-        assert value in opening
+    if state == "pre-release":
+        opening = readme[:2200]
+        for value in (
+            "Qwen3.6-35B-A3B-DFlash",
+            "BF16",
+            "PRIVATE_REFERENCE_VALIDATED",
+            "UNRELEASED",
+            "签名镜像",
+            "Test15",
+            "v1.0.0",
+            "SGLang",
+            "FlashInfer",
+            "单台 GB10",
+            "最终双机结论",
+        ):
+            assert value in opening
 
     for profile, key, semantics in (
         ("cache-on", "cache_on", "冷缓存核心 workload"),
@@ -760,11 +817,14 @@ def test_chinese_readme_matches_marketing_facts_and_commands() -> None:
         )
         assert row in readme
 
-    candidate = Path(str(reference["candidate"])).parent.as_posix()
-    assert f"[候选汇总]({candidate}/report.md)" in readme
-    for path in (
-        f"{candidate}/cache-on/raw-results.json",
-        f"{candidate}/cache-on/cache-hit-raw.json",
-        f"{candidate}/cache-off/raw-results.json",
-    ):
-        assert f"]({path})" in readme
+    if state == "pre-release":
+        candidate = Path(str(reference["candidate"])).parent.as_posix()
+        assert f"[候选汇总]({candidate}/report.md)" in readme
+        for path in (
+            f"{candidate}/cache-on/raw-results.json",
+            f"{candidate}/cache-on/cache-hit-raw.json",
+            f"{candidate}/cache-off/raw-results.json",
+        ):
+            assert f"]({path})" in readme
+    else:
+        assert f"]({reference['release_lock']})" in readme

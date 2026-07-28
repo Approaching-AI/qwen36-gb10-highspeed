@@ -49,6 +49,18 @@ REFERENCE_PERFORMANCE_PROFILES = (
     ("cache-on-hit", "cache_on_hit", "primed-prefix supplemental workload"),
     ("cache-off", "cache_off", "uncached cold requests"),
 )
+RELEASED_README_PROFILES = {
+    "README.md": (
+        "cold-cache core workload",
+        "primed-prefix supplemental workload",
+        "uncached cold requests",
+    ),
+    "README.zh-CN.md": (
+        "冷缓存核心 workload",
+        "已预热前缀补充 workload",
+        "无缓存冷请求",
+    ),
+}
 
 
 def _png_size(path: Path) -> tuple[int, int]:
@@ -160,10 +172,16 @@ def _reference_evidence_links(candidate: object) -> tuple[str, ...] | None:
     )
 
 
-def _svg_is_canonical(path: Path) -> bool:
+def _read_public_text(path: Path) -> str | None:
     try:
-        svg = path.read_text(encoding="utf-8")
-    except OSError:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+
+
+def _svg_is_canonical(path: Path) -> bool:
+    svg = _read_public_text(path)
+    if svg is None:
         return False
     return (
         re.search(r'''\bwidth\s*=\s*["']1280["']''', svg) is not None
@@ -193,10 +211,8 @@ def _safe_repository_path(root: Path, value: object) -> Path | None:
 
 def _released_reference_violations(root: Path, manifest: dict[str, object]) -> list[str]:
     violations: list[str] = []
-    try:
-        stable = (root / "STABLE_RELEASE").read_text(encoding="utf-8").strip()
-    except OSError:
-        stable = ""
+    stable_text = _read_public_text(root / "STABLE_RELEASE")
+    stable = stable_text.strip() if stable_text is not None else ""
     if not stable or manifest["release"] != stable:
         violations.append("released marketing must match STABLE_RELEASE")
 
@@ -220,9 +236,10 @@ def _released_reference_violations(root: Path, manifest: dict[str, object]) -> l
     if not lock_path.is_file():
         violations.append("reference release lock is missing")
         return violations
+    lock_text = _read_public_text(lock_path)
     try:
-        raw_lock = yaml.safe_load(lock_path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+        raw_lock = yaml.safe_load(lock_text) if lock_text is not None else None
+    except yaml.YAMLError:
         raw_lock = None
     if not isinstance(raw_lock, dict):
         violations.append("released marketing requires a two-machine final lock")
@@ -262,6 +279,87 @@ def _released_reference_violations(root: Path, manifest: dict[str, object]) -> l
     return violations
 
 
+def _released_title(decode_tps: object, chinese: bool) -> str | None:
+    try:
+        value = float(decode_tps)
+    except (TypeError, ValueError):
+        return None
+    rounded = round(value, 1)
+    speed = "74+" if rounded >= 74.0 else f"{rounded:.1f}"
+    if chinese:
+        return f"# 单台 NVIDIA GB10 以 {speed} tok/s 运行 Qwen3.6-35B-A3B"
+    return f"# Qwen3.6-35B-A3B at {speed} tok/s on a single NVIDIA GB10"
+
+
+def _released_readme_violations(root: Path, reference: dict[str, object]) -> list[str]:
+    violations: list[str] = []
+    lock = reference.get("release_lock")
+    for readme, semantics in RELEASED_README_PROFILES.items():
+        text = _read_public_text(root / readme)
+        chinese = readme == "README.zh-CN.md"
+        title = _released_title(
+            (reference.get("cache_on") or {}).get("decode_tps")
+            if isinstance(reference.get("cache_on"), dict)
+            else None,
+            chinese,
+        )
+        expected = [
+            title,
+            "REPRODUCED_ON_SECOND_GB10",
+            f"]({lock})",
+        ]
+        if chinese:
+            expected.extend(
+                (
+                    "已在两台独立 NVIDIA GB10 上完成复现。",
+                    "证据，而非截图",
+                )
+            )
+        else:
+            expected.extend(
+                (
+                    "Reproduced on two independent NVIDIA GB10 systems.",
+                    "Evidence, not screenshots",
+                )
+            )
+        for profile, key, cache_semantics in zip(
+            ("cache-on", "cache-on-hit", "cache-off"),
+            ("cache_on", "cache_on_hit", "cache_off"),
+            semantics,
+            strict=True,
+        ):
+            expected.append(
+                _reference_performance_row(
+                    profile, cache_semantics, reference.get(key)
+                )
+            )
+        stale = (
+            "UNRELEASED",
+            "PRIVATE_REFERENCE_VALIDATED",
+            "validation/private-reference/",
+        )
+        if (
+            text is None
+            or any(value is None or value not in text for value in expected)
+            or any(value in text for value in stale)
+        ):
+            violations.append(
+                f"{readme} final release copy does not match marketing manifest"
+            )
+    return violations
+
+
+def _released_social_preview_is_truthful(path: Path) -> bool:
+    svg = _read_public_text(path)
+    return (
+        svg is not None
+        and "Signed · Auditable · Reproduced on two GB10 systems" in svg
+        and "Release certification in progress" not in svg
+        and "PRIVATE REFERENCE VALIDATED" not in svg
+        and "FORMAL RELEASE PENDING" not in svg
+    )
+
+
 def find_violations(root: Path) -> list[str]:
     root = root.resolve()
     manifest_path = root / "marketing/repository.yaml"
@@ -270,7 +368,7 @@ def find_violations(root: Path) -> list[str]:
 
     try:
         manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeError, yaml.YAMLError):
         return ["marketing manifest fields are not canonical"]
     if not isinstance(manifest, dict) or set(manifest) != MANIFEST_FIELDS:
         return ["marketing manifest fields are not canonical"]
@@ -363,13 +461,16 @@ def find_violations(root: Path) -> list[str]:
             )
     elif state == "released":
         violations.extend(_released_reference_violations(root, manifest))
+        reference = manifest["reference"]
+        if isinstance(reference, dict):
+            violations.extend(_released_readme_violations(root, reference))
     else:
         violations.append("marketing state must be pre-release or released")
 
     for readme in ("README.md", "README.zh-CN.md"):
         try:
             lead = (root / readme).read_text(encoding="utf-8")[:1200]
-        except OSError:
+        except (OSError, UnicodeError):
             lead = ""
         first_h1 = next(
             (line for line in lead.splitlines() if line.startswith("# ")), ""
@@ -389,6 +490,8 @@ def find_violations(root: Path) -> list[str]:
         violations.append("social preview SVG is missing")
     elif not _svg_is_canonical(svg_path):
         violations.append("social preview SVG has wrong size or model name")
+    elif state == "released" and not _released_social_preview_is_truthful(svg_path):
+        violations.append("social preview does not claim two-machine reproduction")
     png_path = _safe_repository_path(root, social_preview.get("image"))
     if png_path is None:
         violations.append("social preview image path must be repository-relative")

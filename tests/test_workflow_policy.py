@@ -317,18 +317,16 @@ def test_final_release_verifies_committed_lock_without_rebuilding() -> None:
 
 def test_release_successor_whitelist_allows_only_the_final_marketing_switch() -> None:
     rendered = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
-    whitelist = next(
-        line.strip()
-        for line in rendered.splitlines()
-        if '"releases/$RELEASE_VERSION/"*|reference/*|STABLE_RELEASE' in line
-    )
+    case_block = rendered.split('case "$path" in', 1)[1].split("esac", 1)[0]
+    whitelist_arms = re.findall(r"^\s*(.+\))\s*$", case_block, flags=re.MULTILINE)
 
-    assert whitelist == (
+    assert whitelist_arms == [
         '"releases/$RELEASE_VERSION/"*|reference/*|STABLE_RELEASE|README.md|'
         "README.zh-CN.md|marketing/repository.yaml|assets/social-preview.svg|"
         "assets/social-preview.png|docs/licenses.md|docs/en/licenses.md|"
-        "docs/zh-CN/licenses.md)"
-    )
+        "docs/zh-CN/licenses.md)",
+        "*)",
+    ]
 
 
 def test_every_action_is_pinned_to_an_immutable_commit() -> None:
