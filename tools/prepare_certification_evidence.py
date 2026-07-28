@@ -16,6 +16,7 @@ import yaml
 from qwen36_repro.certification import (
     CertificationValidationError,
     validate_certification_host,
+    validate_workload_coverage,
 )
 from qwen36_repro.certification_io import (
     CertificationIOError,
@@ -545,6 +546,22 @@ def _run_artifacts(
         raise EvidenceError(
             f"{profile} raw results require exactly three rounds"
         )
+    workload_snapshot = _snapshot(
+        root.joinpath(*PurePosixPath(profile_spec.workload).parts),
+        f"candidate {profile} workload",
+        snapshots,
+    )
+    try:
+        workload = yaml.safe_load(workload_snapshot.data.decode("utf-8"))
+        validate_workload_coverage(workload, rows)
+    except (
+        UnicodeError,
+        yaml.YAMLError,
+        CertificationValidationError,
+    ) as error:
+        raise EvidenceError(
+            f"{profile} raw results workload coverage is invalid"
+        ) from error
     try:
         evaluation = evaluate(
             rows,  # type: ignore[arg-type]

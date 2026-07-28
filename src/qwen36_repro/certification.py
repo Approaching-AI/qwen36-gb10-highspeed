@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from hashlib import sha256
 import json
 import re
@@ -9,6 +9,62 @@ from typing import Any
 
 class CertificationValidationError(ValueError):
     pass
+
+
+def validate_workload_coverage(
+    workload: object,
+    rows: Sequence[object],
+) -> None:
+    """Require one measured row for every locked workload request and round."""
+    if not isinstance(workload, Mapping):
+        raise CertificationValidationError(
+            "locked workload must be a mapping"
+        )
+    requests = workload.get("requests")
+    if (
+        not isinstance(requests, list)
+        or not requests
+        or not all(isinstance(request, Mapping) for request in requests)
+    ):
+        raise CertificationValidationError(
+            "locked workload requests must be a non-empty list of mappings"
+        )
+
+    expected = {
+        (round_number, request_number)
+        for round_number in (1, 2, 3)
+        for request_number in range(len(requests))
+    }
+    observed: set[tuple[int, int]] = set()
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise CertificationValidationError(
+                "raw results workload coverage requires mapping rows"
+            )
+        round_number = row.get("round")
+        request_number = row.get("request")
+        if type(round_number) is not int or type(request_number) is not int:
+            raise CertificationValidationError(
+                "raw results workload coverage requires integer round and request IDs"
+            )
+        if round_number not in (1, 2, 3):
+            raise CertificationValidationError(
+                "raw results workload coverage must contain exactly rounds 1, 2, and 3"
+            )
+        pair = (round_number, request_number)
+        if pair not in expected:
+            raise CertificationValidationError(
+                "raw results workload coverage contains an extra request"
+            )
+        if pair in observed:
+            raise CertificationValidationError(
+                "raw results workload coverage contains a duplicate request"
+            )
+        observed.add(pair)
+    if observed != expected:
+        raise CertificationValidationError(
+            "raw results workload coverage is missing a measured request"
+        )
 
 
 def validate_certification_host(

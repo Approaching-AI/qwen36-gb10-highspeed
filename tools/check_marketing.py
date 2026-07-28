@@ -233,6 +233,9 @@ def _released_reference_violations(root: Path, manifest: dict[str, object]) -> l
     if lock_path is None:
         violations.append("reference release lock path must be repository-relative")
         return violations
+    if reference.get("release_lock") != f"releases/{stable}/release-lock.yaml":
+        violations.append("reference release lock must match STABLE_RELEASE")
+        return violations
     if not lock_path.is_file():
         violations.append("reference release lock is missing")
         return violations
@@ -244,6 +247,10 @@ def _released_reference_violations(root: Path, manifest: dict[str, object]) -> l
     if not isinstance(raw_lock, dict):
         violations.append("released marketing requires a two-machine final lock")
         return violations
+    if raw_lock.get("release") != stable:
+        violations.append(
+            "reference release lock release must match STABLE_RELEASE"
+        )
 
     provenance = raw_lock.get("provenance")
     certification = provenance.get("certification") if isinstance(provenance, dict) else None

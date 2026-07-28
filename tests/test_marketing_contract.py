@@ -217,6 +217,7 @@ def released_marketing_root(tmp_path: Path) -> Path:
     lock_path.write_text(
         yaml.safe_dump(
             {
+                "release": "v1.0.0",
                 "release_state": "final",
                 "provenance": {
                     "certification": [
@@ -623,6 +624,45 @@ def test_released_marketing_rejects_an_invalid_release_lock_path_without_crashin
     assert "reference release lock path must be repository-relative" in checker.find_violations(
         root
     )
+
+
+@pytest.mark.parametrize(
+    ("release_lock", "lock_release", "expected"),
+    (
+        (
+            "releases/alternate/release-lock.yaml",
+            "v1.0.0",
+            "reference release lock must match STABLE_RELEASE",
+        ),
+        (
+            "releases/v1.0.0/release-lock.yaml",
+            "v1.0.1",
+            "reference release lock release must match STABLE_RELEASE",
+        ),
+    ),
+    ids=("wrong-canonical-path", "wrong-lock-release"),
+)
+def test_released_marketing_binds_release_lock_identity_to_stable_release(
+    tmp_path: Path,
+    release_lock: str,
+    lock_release: str,
+    expected: str,
+) -> None:
+    checker = load_checker()
+    root = released_marketing_root(tmp_path)
+    manifest = load_manifest(root)
+    reference = manifest["reference"]
+    assert isinstance(reference, dict)
+    reference["release_lock"] = release_lock
+    write_manifest(root, manifest)
+    target = root / release_lock
+    target.parent.mkdir(parents=True, exist_ok=True)
+    source = root / "releases/v1.0.0/release-lock.yaml"
+    lock = yaml.safe_load(source.read_text(encoding="utf-8"))
+    lock["release"] = lock_release
+    target.write_text(yaml.safe_dump(lock, sort_keys=False), encoding="utf-8")
+
+    assert expected in checker.find_violations(root)
 
 
 @pytest.mark.parametrize(

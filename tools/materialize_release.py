@@ -18,6 +18,7 @@ import yaml
 from qwen36_repro.certification import (
     CertificationValidationError,
     validate_certification_host,
+    validate_workload_coverage,
 )
 from qwen36_repro.lockfile import (
     GB10_ACCELERATOR_PATTERN,
@@ -263,7 +264,11 @@ def _models(
     return locked, checksum_paths
 
 
-def _raw_rows(path: Path, profile: str) -> list[dict[str, float]]:
+def _raw_rows(
+    path: Path,
+    profile: str,
+    workload: object,
+) -> list[dict[str, float]]:
     raw = _read_json(path, f"{profile} raw results")
     if isinstance(raw, dict):
         raw = raw.get("core")
@@ -278,6 +283,12 @@ def _raw_rows(path: Path, profile: str) -> list[dict[str, float]]:
         raise MaterializationError(f"{profile} raw results have invalid rounds") from error
     if rounds != {1, 2, 3}:
         raise MaterializationError(f"{profile} raw results require exactly three rounds")
+    try:
+        validate_workload_coverage(workload, rows)
+    except CertificationValidationError as error:
+        raise MaterializationError(
+            f"{profile} raw results workload coverage is invalid"
+        ) from error
     return rows  # type: ignore[return-value]
 
 
@@ -343,6 +354,7 @@ def _profiles(
             raw.get("workload"),
             f"profiles.{name}.workload",
         )
+        workload = _load_yaml(workload_path, f"profiles.{name}.workload")
         raw_relative, raw_path = _repository_path(
             root,
             raw.get("raw_results"),
@@ -354,7 +366,7 @@ def _profiles(
             "health_url": "http://127.0.0.1:30000/health",
             "workload": workload_relative,
             "workload_sha256": _sha256_file(workload_path),
-            "reference": _reference(_raw_rows(raw_path, name), name),
+            "reference": _reference(_raw_rows(raw_path, name, workload), name),
             "tolerance": 0.05,
             "cv_limit": 0.03,
             "profile_sha256": _sha256_file(profile_path),
@@ -376,6 +388,10 @@ def _profiles(
                 supplemental,
                 "profiles.cache-on.supplemental_workload",
             )
+            supplemental_workload = _load_yaml(
+                supplemental_path,
+                "profiles.cache-on.supplemental_workload",
+            )
             profile_lock["supplemental_workload"] = supplemental_relative
             profile_lock["supplemental_workload_sha256"] = _sha256_file(
                 supplemental_path
@@ -392,7 +408,11 @@ def _profiles(
                 supplemental_raw_relative
             )
             profile_lock["supplemental_result"] = _reference(
-                _raw_rows(supplemental_raw_path, "cache-on supplemental"),
+                _raw_rows(
+                    supplemental_raw_path,
+                    "cache-on supplemental",
+                    supplemental_workload,
+                ),
                 "cache-on supplemental",
             )
             checksum_paths.extend(
@@ -964,7 +984,20 @@ def _certification(
                 evidence_profile.get("raw_results"),
                 f"certification {machine_id} {name} raw results",
             )
-            rows = _raw_rows(raw_path, f"{machine_id} {name}")
+            workload_relative, workload_path = _repository_path(
+                root,
+                locked_profile.get("workload"),
+                f"certification {machine_id} {name} workload",
+            )
+            del workload_relative
+            rows = _raw_rows(
+                raw_path,
+                f"{machine_id} {name}",
+                _load_yaml(
+                    workload_path,
+                    f"certification {machine_id} {name} workload",
+                ),
+            )
             reference = locked_profile["reference"]
             evaluation = evaluate(
                 rows,

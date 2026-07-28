@@ -103,7 +103,11 @@ def _candidate_lock(root: Path) -> dict[str, object]:
             encoding="utf-8",
         )
         workload_path.write_text(
-            f"schema_version: 1\nprofile: {name}\n",
+            "schema_version: 1\n"
+            f"profile: {name}\n"
+            "requests:\n"
+            "  - prompt: first\n"
+            "  - prompt: second\n",
             encoding="utf-8",
         )
         profiles[name] = {
@@ -128,7 +132,10 @@ def _candidate_lock(root: Path) -> dict[str, object]:
         }
     supplemental = root / "benchmark/workloads/cache-on-hit.yaml"
     supplemental.write_text(
-        "schema_version: 1\nprofile: cache-on-hit\n",
+        "schema_version: 1\n"
+        "profile: cache-on-hit\n"
+        "requests:\n"
+        "  - prompt: cached\n",
         encoding="utf-8",
     )
     profiles["cache-on"]["supplemental_workload"] = (
@@ -285,6 +292,7 @@ def evidence_fixture(tmp_path: Path) -> EvidenceFixture:
                 "core": [
                     {
                         "round": round_number,
+                        "request": request_number,
                         "ttft_ms": (
                             reference["ttft_ms"]
                             * (1 + metric_delta)
@@ -299,6 +307,7 @@ def evidence_fixture(tmp_path: Path) -> EvidenceFixture:
                         ),
                     }
                     for round_number in (1, 2, 3)
+                    for request_number in (0, 1)
                 ]
             },
         )
@@ -369,11 +378,13 @@ def evidence_fixture(tmp_path: Path) -> EvidenceFixture:
             raw_rows=[
                 {
                     "round": round_number,
+                    "request": request_number,
                     "ttft_ms": reference["ttft_ms"],
                     "prefill_tps": reference["prefill_tps"],
                     "decode_tps": reference["decode_tps"],
                 }
                 for round_number in (1, 2, 3)
+                for request_number in (0, 1)
             ],
             supplemental_rows=None,
             evaluation=None,
@@ -1056,6 +1067,42 @@ def test_rejects_raw_benchmark_with_wrong_round_set(
 
 
 @pytest.mark.parametrize(
+    "mutate",
+    (
+        pytest.param(
+            lambda rows: [rows[0], rows[0], *rows[2:]],
+            id="duplicate-and-missing-request",
+        ),
+        pytest.param(
+            lambda rows: [
+                *rows,
+                {
+                    "round": 1,
+                    "request": 2,
+                    "ttft_ms": 100.0,
+                    "prefill_tps": 200.0,
+                    "decode_tps": 50.0,
+                },
+            ],
+            id="extra-request",
+        ),
+    ),
+)
+def test_preparation_rejects_rows_outside_locked_workload_coverage(
+    evidence_fixture: EvidenceFixture,
+    mutate: Callable[[list[dict[str, object]]], list[dict[str, object]]],
+) -> None:
+    path = evidence_fixture.cache_on_run / "raw-results.json"
+    document = _read_json(path)
+    core = document["core"]
+    assert isinstance(core, list)
+    rows = [dict(item) for item in core if isinstance(item, dict)]
+    _write_json(path, {"core": mutate(rows), "supplemental": None})
+
+    _assert_rejected(evidence_fixture, "workload coverage")
+
+
+@pytest.mark.parametrize(
     "ttft_values",
     (
         (90.0, 100.0, 110.0),
@@ -1070,11 +1117,13 @@ def test_rejects_raw_benchmark_that_does_not_reproduce_candidate(
     rows = [
         {
             "round": round_number,
+            "request": request_number,
             "ttft_ms": ttft,
             "prefill_tps": 200.0,
             "decode_tps": 50.0,
         }
         for round_number, ttft in zip((1, 2, 3), ttft_values, strict=True)
+        for request_number in (0, 1)
     ]
     _write_json(
         evidence_fixture.cache_on_run / "raw-results.json",

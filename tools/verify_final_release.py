@@ -11,6 +11,10 @@ from typing import Any
 
 import yaml
 
+from qwen36_repro.certification import (
+    CertificationValidationError,
+    validate_workload_coverage,
+)
 from qwen36_repro.lockfile import (
     LockValidationError,
     ReferenceSpec,
@@ -175,7 +179,11 @@ def _artifact(
     return item, Path(path)
 
 
-def _rows(path: Path, label: str) -> list[dict[str, float]]:
+def _rows(
+    path: Path,
+    label: str,
+    workload: object,
+) -> list[dict[str, float]]:
     raw = _load_json(path, label)
     if isinstance(raw, dict):
         raw = raw.get("core")
@@ -195,6 +203,12 @@ def _rows(path: Path, label: str) -> list[dict[str, float]]:
         raise FinalReleaseVerificationError(
             f"{label} must contain exactly rounds 1, 2, and 3"
         )
+    try:
+        validate_workload_coverage(workload, raw)
+    except CertificationValidationError as error:
+        raise FinalReleaseVerificationError(
+            f"{label} workload coverage is invalid"
+        ) from error
     return [dict(item) for item in raw]  # type: ignore[return-value]
 
 
@@ -536,12 +550,13 @@ def _verify_profiles(
             profile.get("compose_sha256"),
             f"profiles.{name}.compose",
         )
-        _assert_locked_file(
+        workload_relative = _assert_locked_file(
             root,
             profile.get("workload"),
             profile.get("workload_sha256"),
             f"profiles.{name}.workload",
         )
+        workload = _load_yaml(root / workload_relative, f"profiles.{name}.workload")
         raw_artifact, raw_relative = _artifact(
             {
                 "path": profile.get("raw_results"),
@@ -553,7 +568,11 @@ def _verify_profiles(
         )
         reference = _reference(profile.get("reference"), f"profiles.{name}.reference")
         _reproduced(
-            _rows(root / raw_relative, f"profiles.{name} raw results"),
+            _rows(
+                root / raw_relative,
+                f"profiles.{name} raw results",
+                workload,
+            ),
             reference,
             f"profiles.{name} reference",
         )
@@ -563,10 +582,14 @@ def _verify_profiles(
             )
 
         if name == "cache-on":
-            _assert_locked_file(
+            supplemental_workload_relative = _assert_locked_file(
                 root,
                 profile.get("supplemental_workload"),
                 profile.get("supplemental_workload_sha256"),
+                "profiles.cache-on supplemental workload",
+            )
+            supplemental_workload = _load_yaml(
+                root / supplemental_workload_relative,
                 "profiles.cache-on supplemental workload",
             )
             _, supplemental_relative = _artifact(
@@ -586,6 +609,7 @@ def _verify_profiles(
                 _rows(
                     root / supplemental_relative,
                     "profiles.cache-on supplemental raw results",
+                    supplemental_workload,
                 ),
                 supplemental_reference,
                 "profiles.cache-on supplemental result",
@@ -815,6 +839,14 @@ def _verify_certification(
                 _rows(
                     root / raw_relative,
                     f"certification {machine_id} {name} raw results",
+                    _load_yaml(
+                        _safe_file(
+                            root,
+                            locked_profile.get("workload"),
+                            f"certification {machine_id} {name} workload",
+                        )[1],
+                        f"certification {machine_id} {name} workload",
+                    ),
                 ),
                 reference,
                 f"certification {machine_id} {name}",
