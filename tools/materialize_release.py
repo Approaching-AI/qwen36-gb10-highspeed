@@ -15,6 +15,12 @@ from typing import Any
 
 import yaml
 
+from qwen36_repro.certification import (
+    CertificationValidationError,
+    validate_certification_host,
+    validate_certification_supplemental,
+    validate_workload_coverage,
+)
 from qwen36_repro.lockfile import (
     GB10_ACCELERATOR_PATTERN,
     HardwareSpec,
@@ -24,6 +30,11 @@ from qwen36_repro.lockfile import (
     validate_strict_hardware_spec,
 )
 from qwen36_repro.metrics import evaluate
+from qwen36_repro.public_evidence import (
+    PublicEvidenceError,
+    assert_public_text,
+)
+
 
 def _load_sibling(name: str) -> Any:
     module_name = f"_qwen36_{name}"
@@ -43,10 +54,6 @@ compare_manifests = _manifest_tool.compare_manifests
 load_manifest = _manifest_tool.load_manifest
 
 _scanner = _load_sibling("scan_public_tree")
-HOME_RE = _scanner.HOME_RE
-PASSWORD_RE = _scanner.PASSWORD_RE
-PRIVATE_IP_RE = _scanner.PRIVATE_IP_RE
-TOKEN_RE = _scanner.TOKEN_RE
 find_violations = _scanner.find_violations
 
 
@@ -103,6 +110,31 @@ def _load_yaml(path: Path, label: str) -> dict[str, Any]:
     return _mapping(value, label)
 
 
+def _load_yaml_with_sha(
+    path: Path,
+    label: str,
+) -> tuple[dict[str, Any], str]:
+    try:
+        data = path.read_bytes()
+        value = yaml.safe_load(data.decode("utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as error:
+        raise MaterializationError(f"unable to read {label}: {path}") from error
+    return _mapping(value, label), sha256(data).hexdigest()
+
+
+def _load_locked_yaml(
+    root: Path,
+    value: object,
+    expected_sha256: object,
+    label: str,
+) -> dict[str, Any]:
+    _, path = _repository_path(root, value, label)
+    document, actual_sha256 = _load_yaml_with_sha(path, label)
+    if actual_sha256 != expected_sha256:
+        raise MaterializationError(f"{label} hash mismatch")
+    return document
+
+
 def _sha256_file(path: Path) -> str:
     digest = sha256()
     with path.open("rb") as handle:
@@ -134,14 +166,10 @@ def _repository_path(root: Path, value: object, label: str) -> tuple[str, Path]:
 
 
 def _assert_public_text(text: str, label: str) -> None:
-    for pattern, description in (
-        (PRIVATE_IP_RE, "private IPv4 value"),
-        (HOME_RE, "private home path"),
-        (TOKEN_RE, "access token"),
-        (PASSWORD_RE, "password assignment"),
-    ):
-        if pattern.search(text):
-            raise MaterializationError(f"{label} contains {description}")
+    try:
+        assert_public_text(text, label)
+    except PublicEvidenceError as error:
+        raise MaterializationError(str(error)) from error
 
 
 def _read_json(path: Path, label: str) -> object:
@@ -262,10 +290,22 @@ def _models(
     return locked, checksum_paths
 
 
-def _raw_rows(path: Path, profile: str) -> list[dict[str, float]]:
+def _raw_rows(
+    path: Path,
+    profile: str,
+    workload: object,
+) -> list[dict[str, float]]:
     raw = _read_json(path, f"{profile} raw results")
     if isinstance(raw, dict):
         raw = raw.get("core")
+    return _row_list(raw, profile, workload)
+
+
+def _row_list(
+    raw: object,
+    profile: str,
+    workload: object,
+) -> list[dict[str, float]]:
     if not isinstance(raw, list) or not raw or not all(
         isinstance(item, dict) for item in raw
     ):
@@ -277,7 +317,43 @@ def _raw_rows(path: Path, profile: str) -> list[dict[str, float]]:
         raise MaterializationError(f"{profile} raw results have invalid rounds") from error
     if rounds != {1, 2, 3}:
         raise MaterializationError(f"{profile} raw results require exactly three rounds")
+    try:
+        validate_workload_coverage(workload, rows)
+    except CertificationValidationError as error:
+        raise MaterializationError(
+            f"{profile} raw results workload coverage is invalid"
+        ) from error
     return rows  # type: ignore[return-value]
+
+
+def _certification_raw_rows(
+    path: Path,
+    profile: str,
+    workload: object,
+    supplemental_workload: object | None,
+    supplemental_reference: object | None,
+    tolerance: object,
+    cv_limit: object,
+) -> list[dict[str, float]]:
+    raw = _read_json(path, f"{profile} raw results")
+    if not isinstance(raw, dict):
+        raise MaterializationError(
+            f"{profile} certification raw results must be an object"
+        )
+    try:
+        validate_certification_supplemental(
+            profile,
+            raw,
+            supplemental_workload,
+            supplemental_reference,
+            tolerance,
+            cv_limit,
+        )
+    except CertificationValidationError as error:
+        raise MaterializationError(
+            f"{profile} certification supplemental coverage is invalid"
+        ) from error
+    return _row_list(raw.get("core"), profile, workload)
 
 
 def _reference(rows: list[dict[str, float]], profile: str) -> dict[str, float]:
@@ -342,6 +418,10 @@ def _profiles(
             raw.get("workload"),
             f"profiles.{name}.workload",
         )
+        workload, workload_sha256 = _load_yaml_with_sha(
+            workload_path,
+            f"profiles.{name}.workload",
+        )
         raw_relative, raw_path = _repository_path(
             root,
             raw.get("raw_results"),
@@ -352,8 +432,8 @@ def _profiles(
             "compose_file": compose_relative,
             "health_url": "http://127.0.0.1:30000/health",
             "workload": workload_relative,
-            "workload_sha256": _sha256_file(workload_path),
-            "reference": _reference(_raw_rows(raw_path, name), name),
+            "workload_sha256": workload_sha256,
+            "reference": _reference(_raw_rows(raw_path, name, workload), name),
             "tolerance": 0.05,
             "cv_limit": 0.03,
             "profile_sha256": _sha256_file(profile_path),
@@ -375,9 +455,13 @@ def _profiles(
                 supplemental,
                 "profiles.cache-on.supplemental_workload",
             )
+            supplemental_workload, supplemental_workload_sha256 = _load_yaml_with_sha(
+                supplemental_path,
+                "profiles.cache-on.supplemental_workload",
+            )
             profile_lock["supplemental_workload"] = supplemental_relative
-            profile_lock["supplemental_workload_sha256"] = _sha256_file(
-                supplemental_path
+            profile_lock["supplemental_workload_sha256"] = (
+                supplemental_workload_sha256
             )
             supplemental_raw_relative, supplemental_raw_path = _repository_path(
                 root,
@@ -391,7 +475,11 @@ def _profiles(
                 supplemental_raw_relative
             )
             profile_lock["supplemental_result"] = _reference(
-                _raw_rows(supplemental_raw_path, "cache-on supplemental"),
+                _raw_rows(
+                    supplemental_raw_path,
+                    "cache-on supplemental",
+                    supplemental_workload,
+                ),
                 "cache-on supplemental",
             )
             checksum_paths.extend(
@@ -855,76 +943,16 @@ def _validate_certification_host(
     label: str,
 ) -> None:
     try:
-        total_memory_bytes = int(host["total_memory_bytes"])
-        memory_mib = int(host["memory_mib"])
-        memory_free_mib = int(host["memory_free_mib"])
-        available_memory_bytes = int(host["available_memory_bytes"])
-        temperature_c = int(host["temperature_c"])
-        free_bytes = int(host["free_bytes"])
-    except (KeyError, TypeError, ValueError) as error:
-        raise MaterializationError(f"{label} is incomplete") from error
-    actual = {
-        "accelerator": str(host.get("accelerator", "")),
-        "architecture": str(host.get("architecture", "")).lower(),
-        "cuda_version": str(host.get("cuda_version", "")),
-        "driver": str(host.get("driver", "")),
-        "firmware_version": str(host.get("firmware_version", "")),
-        "kernel": str(host.get("kernel", "")),
-        "memory_mib": memory_mib,
-        "os": str(host.get("os", "")).lower(),
-    }
-    computed_fingerprint = sha256(
-        json.dumps(
-            actual,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode()
-    ).hexdigest()
-    accepted_architectures = {str(hardware["architecture"]).lower()}
-    if "arm64" in accepted_architectures:
-        accepted_architectures.add("aarch64")
-    docker_architecture = str(host.get("docker_architecture", "")).lower()
-    issues = host.get("issues")
-    if (
-        host.get("strict_ok") is not True
-        or issues != []
-        or actual["os"] != str(hardware["os"]).lower()
-        or actual["architecture"] not in accepted_architectures
-        or docker_architecture not in accepted_architectures
-        or re.fullmatch(
-            str(hardware["accelerator_pattern"]),
-            actual["accelerator"],
-        ) is None
-        or not re.fullmatch(str(hardware["driver_pattern"]), actual["driver"])
-        or not re.fullmatch(str(hardware["kernel_pattern"]), actual["kernel"])
-        or not re.fullmatch(
-            str(hardware["cuda_version_pattern"]),
-            actual["cuda_version"],
+        validate_certification_host(
+            host,
+            hardware,
+            fingerprint,
+            device_identity_commitment,
         )
-        or not re.fullmatch(
-            str(hardware["firmware_pattern"]),
-            actual["firmware_version"],
-        )
-        or memory_mib != total_memory_bytes // (1024 * 1024)
-        or memory_mib < int(hardware["minimum_memory_mib"])
-        or available_memory_bytes > total_memory_bytes
-        or memory_free_mib != available_memory_bytes // (1024 * 1024)
-        or available_memory_bytes
-        < int(hardware["minimum_available_memory_bytes"])
-        or temperature_c < 0
-        or temperature_c > int(hardware["maximum_temperature_c"])
-        or host.get("nvidia_container_runtime") is not True
-        or host.get("thermal_slowdown_active") is not False
-        or host.get("power_supply_attested") is not True
-        or free_bytes < int(hardware["minimum_free_bytes"])
-        or host.get("hardware_fingerprint_sha256") != fingerprint
-        or computed_fingerprint != fingerprint
-        or host.get("device_identity_commitment_sha256")
-        != device_identity_commitment
-    ):
+    except CertificationValidationError as error:
         raise MaterializationError(
             f"{label} does not match the locked GB10 hardware"
-        )
+        ) from error
 
 
 def _certification(
@@ -1023,7 +1051,29 @@ def _certification(
                 evidence_profile.get("raw_results"),
                 f"certification {machine_id} {name} raw results",
             )
-            rows = _raw_rows(raw_path, f"{machine_id} {name}")
+            workload = _load_locked_yaml(
+                root,
+                locked_profile.get("workload"),
+                locked_profile.get("workload_sha256"),
+                f"certification {machine_id} {name} workload",
+            )
+            supplemental_workload: object | None = None
+            if name == "cache-on":
+                supplemental_workload = _load_locked_yaml(
+                    root,
+                    locked_profile.get("supplemental_workload"),
+                    locked_profile.get("supplemental_workload_sha256"),
+                    f"certification {machine_id} cache-on supplemental workload",
+                )
+            rows = _certification_raw_rows(
+                raw_path,
+                name,
+                workload,
+                supplemental_workload,
+                locked_profile.get("supplemental_result"),
+                locked_profile.get("tolerance"),
+                locked_profile.get("cv_limit"),
+            )
             reference = locked_profile["reference"]
             evaluation = evaluate(
                 rows,

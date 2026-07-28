@@ -2,6 +2,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
+import pytest
 import yaml
 
 
@@ -9,6 +10,18 @@ def load_compose(profile: str) -> dict[str, object]:
     return yaml.safe_load(
         Path(f"profiles/{profile}/compose.yaml").read_text(encoding="utf-8")
     )
+
+
+def assert_certified_triton_moe_backend(values: list[str]) -> None:
+    flag = "--moe-runner-backend"
+    declarations = [
+        value for value in values if value == flag or value.startswith(f"{flag}=")
+    ]
+    assert len(declarations) == 1
+    assert declarations[0] == flag
+    index = values.index("--moe-runner-backend")
+    assert index + 1 < len(values)
+    assert values[index + 1] == "triton_kernel"
 
 
 def test_dockerfile_uses_digest_supplied_base_and_never_downloads_models() -> None:
@@ -91,3 +104,41 @@ def test_runtime_image_carries_license_material_and_ignores_build_debris() -> No
         assert entries[relative]["installed_path"] == (
             f"/opt/qwen36/licenses/{filename}"
         )
+
+
+def test_v1_bf16_profiles_keep_the_certified_triton_moe_backend() -> None:
+    for name in ("cache-on", "cache-off"):
+        profile = yaml.safe_load(
+            Path(f"profiles/{name}/profile.yaml").read_text(encoding="utf-8")
+        )
+        compose = yaml.safe_load(
+            Path(f"profiles/{name}/compose.yaml").read_text(encoding="utf-8")
+        )
+        profile_args = profile["arguments"]
+        compose_args = compose["services"]["server"]["command"]
+        for values in (profile_args, compose_args):
+            assert_certified_triton_moe_backend(values)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [
+            "--moe-runner-backend",
+            "triton_kernel",
+            "--moe-runner-backend",
+            "nvfp4",
+        ],
+        [
+            "--moe-runner-backend",
+            "triton_kernel",
+            "--moe-runner-backend=nvfp4",
+        ],
+        ["--moe-runner-backend=triton_kernel"],
+    ],
+)
+def test_certified_triton_moe_backend_rejects_alternate_declarations(
+    values: list[str],
+) -> None:
+    with pytest.raises(AssertionError):
+        assert_certified_triton_moe_backend(values)

@@ -1,0 +1,42 @@
+schema_version: 1
+state: pre-release
+release: UNRELEASED
+model: Qwen3.6-35B-A3B
+draft_model: Qwen3.6-35B-A3B-DFlash
+precision: BF16
+description: >-
+  Reproducible full-BF16 Qwen3.6-35B-A3B inference on NVIDIA GB10 /
+  DGX Spark, powered by tuned SGLang and DFlash.
+topics:
+  - qwen3-6
+  - qwen
+  - dgx-spark
+  - nvidia-gb10
+  - sglang
+  - speculative-decoding
+  - dflash
+  - local-llm
+  - llm-inference
+  - reproducible-benchmark
+  - arm64
+  - benchmark
+reference:
+  certification_level: PRIVATE_REFERENCE_VALIDATED
+  candidate: validation/private-reference/20260714T134918Z-eb706d230c41/candidate.json
+  cache_on:
+    decode_tps: 74.59870249548247
+    prefill_tps: 4262.99409807642
+    ttft_ms: 24815.927533000002
+  cache_on_hit:
+    decode_tps: 73.80338834423567
+    prefill_tps: 8294.742187483806
+    ttft_ms: 7900.908614000001
+  cache_off:
+    decode_tps: 74.07958192761424
+    prefill_tps: 4226.181122428368
+    ttft_ms: 25057.3594175
+social_preview:
+  source: assets/social-preview.svg
+  image: assets/social-preview.png
+  width: 1280
+  height: 640

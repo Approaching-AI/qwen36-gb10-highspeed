@@ -4,8 +4,9 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
-import re
 import subprocess
+
+from qwen36_repro.public_evidence import PUBLIC_TEXT_CHECKS
 
 
 MAX_PUBLIC_FILE_BYTES = 10 * 1024 * 1024
@@ -35,30 +36,6 @@ FORBIDDEN_GENERATED_PARTS = {
     "private-runs",
 }
 EXCLUDED_PREFIXES = ("docs/superpowers/",)
-
-PRIVATE_IP_RE = re.compile(
-    r"(?<![\d.])(?:"
-    r"10(?:\.\d{1,3}){3}|"
-    r"192\.168(?:\.\d{1,3}){2}|"
-    r"172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}"
-    r")(?!\.\d)"
-)
-HOME_RE = re.compile(r"/(?:home|Users)/[^/\s]+")
-TOKEN_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(?:"
-    + "hf"
-    + r"_[A-Za-z0-9]{20,}|"
-    + "ghp"
-    + r"_[A-Za-z0-9]{20,}|"
-    + "github"
-    + r"_pat_[A-Za-z0-9_]{20,}"
-    + r")(?![A-Za-z0-9_])"
-)
-PASSWORD_RE = re.compile(
-    r"(?i)\b(?:password|passwd|secret)\s*[:=]\s*"
-    r"(?!\$\{|<|\[REDACTED)[\"']?[^\s\"']{6,}"
-)
-
 
 def _git_candidates(root: Path) -> list[Path] | None:
     try:
@@ -156,15 +133,16 @@ def find_violations(
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
-        checks = (
-            (PRIVATE_IP_RE, "private IPv4 value"),
-            (HOME_RE, "private home path"),
-            (TOKEN_RE, "access token"),
-            (PASSWORD_RE, "shell password assignment"),
-        )
-        for pattern, label in checks:
+        for pattern, label in PUBLIC_TEXT_CHECKS:
             if pattern.search(text):
-                violations.append(f"{relative}: {label} detected")
+                scanner_label = (
+                    "shell password assignment"
+                    if label == "password assignment"
+                    else label
+                )
+                violations.append(
+                    f"{relative}: {scanner_label} detected"
+                )
         for value in forbidden_values:
             if value and value in text:
                 violations.append(f"{relative}: forbidden private value detected")

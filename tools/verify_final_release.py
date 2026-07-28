@@ -11,6 +11,11 @@ from typing import Any
 
 import yaml
 
+from qwen36_repro.certification import (
+    CertificationValidationError,
+    validate_workload_coverage,
+    validate_certification_supplemental,
+)
 from qwen36_repro.lockfile import (
     LockValidationError,
     ReferenceSpec,
@@ -50,6 +55,26 @@ def _load_yaml(path: Path, label: str) -> dict[str, Any]:
         raise FinalReleaseVerificationError(
             f"unable to read {label}: {path}"
         ) from error
+
+
+def _load_locked_yaml(
+    root: Path,
+    value: object,
+    expected_sha256: object,
+    label: str,
+) -> tuple[str, dict[str, Any]]:
+    relative, path = _safe_file(root, value, label)
+    digest = _require_sha(expected_sha256, f"{label}.sha256")
+    try:
+        data = path.read_bytes()
+        document = _mapping(yaml.safe_load(data.decode("utf-8")), label)
+    except (OSError, UnicodeError, yaml.YAMLError) as error:
+        raise FinalReleaseVerificationError(
+            f"unable to read {label}: {path}"
+        ) from error
+    if sha256(data).hexdigest() != digest:
+        raise FinalReleaseVerificationError(f"{label} hash mismatch")
+    return relative, document
 
 
 def _load_json(path: Path, label: str) -> object:
@@ -175,10 +200,22 @@ def _artifact(
     return item, Path(path)
 
 
-def _rows(path: Path, label: str) -> list[dict[str, float]]:
+def _rows(
+    path: Path,
+    label: str,
+    workload: object,
+) -> list[dict[str, float]]:
     raw = _load_json(path, label)
     if isinstance(raw, dict):
         raw = raw.get("core")
+    return _row_list(raw, label, workload)
+
+
+def _row_list(
+    raw: object,
+    label: str,
+    workload: object,
+) -> list[dict[str, float]]:
     if not isinstance(raw, list) or not raw or not all(
         isinstance(item, dict) for item in raw
     ):
@@ -195,7 +232,44 @@ def _rows(path: Path, label: str) -> list[dict[str, float]]:
         raise FinalReleaseVerificationError(
             f"{label} must contain exactly rounds 1, 2, and 3"
         )
+    try:
+        validate_workload_coverage(workload, raw)
+    except CertificationValidationError as error:
+        raise FinalReleaseVerificationError(
+            f"{label} workload coverage is invalid"
+        ) from error
     return [dict(item) for item in raw]  # type: ignore[return-value]
+
+
+def _certification_rows(
+    path: Path,
+    profile: str,
+    label: str,
+    workload: object,
+    supplemental_workload: object | None,
+    supplemental_reference: object | None,
+    tolerance: object,
+    cv_limit: object,
+) -> list[dict[str, float]]:
+    raw = _load_json(path, label)
+    if not isinstance(raw, dict):
+        raise FinalReleaseVerificationError(
+            f"{label} must be an object with core and supplemental rows"
+        )
+    try:
+        validate_certification_supplemental(
+            profile,
+            raw,
+            supplemental_workload,
+            supplemental_reference,
+            tolerance,
+            cv_limit,
+        )
+    except CertificationValidationError as error:
+        raise FinalReleaseVerificationError(
+            f"{label} supplemental coverage is invalid"
+        ) from error
+    return _row_list(raw.get("core"), label, workload)
 
 
 def _reference(value: object, label: str) -> ReferenceSpec:
@@ -536,7 +610,7 @@ def _verify_profiles(
             profile.get("compose_sha256"),
             f"profiles.{name}.compose",
         )
-        _assert_locked_file(
+        _, workload = _load_locked_yaml(
             root,
             profile.get("workload"),
             profile.get("workload_sha256"),
@@ -553,7 +627,11 @@ def _verify_profiles(
         )
         reference = _reference(profile.get("reference"), f"profiles.{name}.reference")
         _reproduced(
-            _rows(root / raw_relative, f"profiles.{name} raw results"),
+            _rows(
+                root / raw_relative,
+                f"profiles.{name} raw results",
+                workload,
+            ),
             reference,
             f"profiles.{name} reference",
         )
@@ -563,7 +641,7 @@ def _verify_profiles(
             )
 
         if name == "cache-on":
-            _assert_locked_file(
+            _, supplemental_workload = _load_locked_yaml(
                 root,
                 profile.get("supplemental_workload"),
                 profile.get("supplemental_workload_sha256"),
@@ -586,6 +664,7 @@ def _verify_profiles(
                 _rows(
                     root / supplemental_relative,
                     "profiles.cache-on supplemental raw results",
+                    supplemental_workload,
                 ),
                 supplemental_reference,
                 "profiles.cache-on supplemental result",
@@ -811,10 +890,30 @@ def _verify_certification(
                 locked_profile.get("reference"),
                 f"profiles.{name}.reference",
             )
+            _, workload = _load_locked_yaml(
+                root,
+                locked_profile.get("workload"),
+                locked_profile.get("workload_sha256"),
+                f"certification {machine_id} {name} workload",
+            )
+            supplemental_workload: object | None = None
+            if name == "cache-on":
+                _, supplemental_workload = _load_locked_yaml(
+                    root,
+                    locked_profile.get("supplemental_workload"),
+                    locked_profile.get("supplemental_workload_sha256"),
+                    f"certification {machine_id} cache-on supplemental workload",
+                )
             _reproduced(
-                _rows(
+                _certification_rows(
                     root / raw_relative,
+                    name,
                     f"certification {machine_id} {name} raw results",
+                    workload,
+                    supplemental_workload,
+                    locked_profile.get("supplemental_result"),
+                    locked_profile.get("tolerance"),
+                    locked_profile.get("cv_limit"),
                 ),
                 reference,
                 f"certification {machine_id} {name}",
