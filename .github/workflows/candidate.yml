@@ -205,6 +205,9 @@ jobs:
         env:
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
           RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+          HTTP_PROXY: ${{ vars.QWEN36_DOWNLOAD_HTTP_PROXY }}
+          HTTPS_PROXY: ${{ vars.QWEN36_DOWNLOAD_HTTPS_PROXY }}
+          NO_PROXY: ${{ vars.QWEN36_DOWNLOAD_NO_PROXY }}
         run: |
           set -euo pipefail
           mkdir -p "$RUN_ROOT/manifests"
