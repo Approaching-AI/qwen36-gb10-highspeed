@@ -140,6 +140,30 @@ def test_candidate_scopes_model_source_proxy_to_the_download_step() -> None:
     )
 
 
+def test_candidate_reuses_only_a_checksum_verified_preinstalled_cosign() -> None:
+    workflow = load_workflow("candidate.yml")
+    steps = workflow["jobs"]["candidate"]["steps"]
+    probe = next(
+        step
+        for step in steps
+        if step["name"] == "Use verified preinstalled Cosign"
+    )
+    installer = next(
+        step for step in steps if step["name"] == "Install Cosign"
+    )
+
+    assert probe["id"] == "cosign"
+    assert probe["env"]["COSIGN_SHA256"] == (
+        "2cbcea1873ad76274c3f241ef175d204654e3aac3e73e6ec4504e5227015cb0a"
+    )
+    assert '$HOME/.local/bin/cosign' in probe["run"]
+    assert 'sha256sum "$cosign_path"' in probe["run"]
+    assert '"$GITHUB_PATH"' in probe["run"]
+    assert installer["if"] == (
+        "steps.cosign.outputs.available != 'true'"
+    )
+
+
 def test_final_release_is_tag_only_and_never_uses_the_gb10_runner() -> None:
     workflow = load_workflow("release.yml")
     triggers = workflow["on"]
