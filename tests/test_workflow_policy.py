@@ -102,6 +102,32 @@ def test_candidate_uses_a_lowercase_oci_repository_name() -> None:
     )
 
 
+def test_candidate_propagates_configured_proxy_to_buildkit() -> None:
+    workflow = load_workflow("candidate.yml")
+    candidate = workflow["jobs"]["candidate"]
+    setup = next(
+        step
+        for step in candidate["steps"]
+        if step["name"] == "Set up Buildx"
+    )
+
+    assert candidate["env"]["BUILDKIT_HTTP_PROXY"] == (
+        "${{ vars.QWEN36_BUILDKIT_HTTP_PROXY }}"
+    )
+    assert candidate["env"]["BUILDKIT_HTTPS_PROXY"] == (
+        "${{ vars.QWEN36_BUILDKIT_HTTPS_PROXY }}"
+    )
+    assert candidate["env"]["BUILDKIT_NO_PROXY"] == (
+        "${{ vars.QWEN36_BUILDKIT_NO_PROXY }}"
+    )
+    assert setup["with"]["driver-opts"] == (
+        "network=host\n"
+        "env.http_proxy=${{ env.BUILDKIT_HTTP_PROXY }}\n"
+        "env.https_proxy=${{ env.BUILDKIT_HTTPS_PROXY }}\n"
+        "env.no_proxy=${{ env.BUILDKIT_NO_PROXY }}\n"
+    )
+
+
 def test_final_release_is_tag_only_and_never_uses_the_gb10_runner() -> None:
     workflow = load_workflow("release.yml")
     triggers = workflow["on"]

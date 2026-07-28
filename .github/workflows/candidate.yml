@@ -48,6 +48,9 @@ jobs:
       MAIN_MS_REVISION: a005c49d476ed5a283c9ec0d2a6b524723f4d925
       DRAFT_HF_REVISION: 42d3b34d588423cdae7ba8f53a8cf7789346a719
       DRAFT_MS_REVISION: 7606824016476fcf1032f7c47f1e8f8882d71b27
+      BUILDKIT_HTTP_PROXY: ${{ vars.QWEN36_BUILDKIT_HTTP_PROXY }}
+      BUILDKIT_HTTPS_PROXY: ${{ vars.QWEN36_BUILDKIT_HTTPS_PROXY }}
+      BUILDKIT_NO_PROXY: ${{ vars.QWEN36_BUILDKIT_NO_PROXY }}
       MAIN_MODEL_DIR: ${{ vars.QWEN36_MAIN_MODEL_DIR }}
       DRAFT_MODEL_DIR: ${{ vars.QWEN36_DRAFT_MODEL_DIR }}
       COSIGN_EXPERIMENTAL: "1"
@@ -113,6 +116,12 @@ jobs:
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+        with:
+          driver-opts: |
+            network=host
+            env.http_proxy=${{ env.BUILDKIT_HTTP_PROXY }}
+            env.https_proxy=${{ env.BUILDKIT_HTTPS_PROXY }}
+            env.no_proxy=${{ env.BUILDKIT_NO_PROXY }}
 
       - name: Build and push ARM64 candidate image
         id: build
