@@ -117,6 +117,29 @@ def test_candidate_reuses_the_native_docker_builder() -> None:
     assert setup["with"] == {"driver": "docker"}
 
 
+def test_candidate_scopes_model_source_proxy_to_the_download_step() -> None:
+    workflow = load_workflow("candidate.yml")
+    candidate = workflow["jobs"]["candidate"]
+    source_proof = next(
+        step
+        for step in candidate["steps"]
+        if step["name"] == "Verify canonical cache and both public sources"
+    )
+
+    assert "HTTP_PROXY" not in candidate["env"]
+    assert "HTTPS_PROXY" not in candidate["env"]
+    assert "NO_PROXY" not in candidate["env"]
+    assert source_proof["env"]["HTTP_PROXY"] == (
+        "${{ vars.QWEN36_DOWNLOAD_HTTP_PROXY }}"
+    )
+    assert source_proof["env"]["HTTPS_PROXY"] == (
+        "${{ vars.QWEN36_DOWNLOAD_HTTPS_PROXY }}"
+    )
+    assert source_proof["env"]["NO_PROXY"] == (
+        "${{ vars.QWEN36_DOWNLOAD_NO_PROXY }}"
+    )
+
+
 def test_final_release_is_tag_only_and_never_uses_the_gb10_runner() -> None:
     workflow = load_workflow("release.yml")
     triggers = workflow["on"]
