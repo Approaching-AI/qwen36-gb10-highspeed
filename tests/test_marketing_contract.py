@@ -163,8 +163,24 @@ def released_marketing_root(tmp_path: Path) -> Path:
     root = isolated_marketing_root(tmp_path)
     assets = root / "assets"
     assets.mkdir()
-    for name in ("social-preview.svg", "social-preview.png"):
-        shutil.copy2(Path("assets") / name, assets / name)
+    svg_path = assets / "social-preview.svg"
+    svg_path.write_text(
+        '<svg width="1280" height="640"><text>Qwen3.6-35B-A3B</text>'
+        '<text>Auditable · Evidence-backed · Release certification in progress</text>'
+        '<text>PRIVATE REFERENCE VALIDATED · FORMAL RELEASE PENDING</text></svg>',
+        encoding="utf-8",
+    )
+    renderer = load_renderer()
+    png = (
+        renderer.PNG_SIGNATURE
+        + renderer._png_chunk(
+            b"IHDR", struct.pack(">IIBBBBB", 1280, 640, 8, 2, 0, 0, 0)
+        )
+        + renderer._png_chunk(b"IEND", b"")
+    )
+    (assets / "social-preview.png").write_bytes(
+        renderer.embed_source_hash(png, hashlib.sha256(svg_path.read_bytes()).hexdigest())
+    )
 
     manifest = load_manifest(root)
     manifest["state"] = "released"
@@ -307,6 +323,10 @@ def write_final_public_surfaces(root: Path) -> None:
         ).replace(
             "PRIVATE REFERENCE VALIDATED  ·  ONE-COMMAND WORKFLOW · FORMAL RELEASE PENDING",
             "SIGNED IMAGE  ·  ONE-COMMAND WORKFLOW · TWO-MACHINE REPRODUCED",
+        ).replace(
+            "PRIVATE REFERENCE VALIDATED", "SIGNED IMAGE"
+        ).replace(
+            "FORMAL RELEASE PENDING", "TWO-MACHINE REPRODUCED"
         ),
         encoding="utf-8",
     )

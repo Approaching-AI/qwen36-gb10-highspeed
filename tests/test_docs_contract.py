@@ -264,8 +264,15 @@ def test_readme_covers_the_complete_public_reproduction_contract() -> None:
         "REPRODUCED_ON_SECOND_GB10",
         "QWEN36_POWER_SUPPLY_ATTESTED=1",
         "nvidia-container-cli",
-        "STABLE_RELEASE",
     )
+    manifest = yaml.safe_load(
+        Path("marketing/repository.yaml").read_text(encoding="utf-8")
+    )
+    assert isinstance(manifest, dict)
+    if manifest["state"] == "pre-release":
+        shared = (*shared, "STABLE_RELEASE")
+    else:
+        assert manifest["state"] == "released"
     for path, localized in language_phrases.items():
         readme = path.read_text(encoding="utf-8")
         for value in (*shared, *localized):
