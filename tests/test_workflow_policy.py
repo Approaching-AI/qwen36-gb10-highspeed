@@ -117,14 +117,11 @@ def test_candidate_propagates_configured_proxy_to_buildkit() -> None:
     assert candidate["env"]["BUILDKIT_HTTPS_PROXY"] == (
         "${{ vars.QWEN36_BUILDKIT_HTTPS_PROXY }}"
     )
-    assert candidate["env"]["BUILDKIT_NO_PROXY"] == (
-        "${{ vars.QWEN36_BUILDKIT_NO_PROXY }}"
-    )
+    assert "BUILDKIT_NO_PROXY" not in candidate["env"]
     assert setup["with"]["driver-opts"] == (
         "network=host\n"
         "env.http_proxy=${{ env.BUILDKIT_HTTP_PROXY }}\n"
         "env.https_proxy=${{ env.BUILDKIT_HTTPS_PROXY }}\n"
-        "env.no_proxy=${{ env.BUILDKIT_NO_PROXY }}\n"
     )
 
 
