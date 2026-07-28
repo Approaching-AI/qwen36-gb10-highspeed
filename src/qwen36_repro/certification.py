@@ -3,8 +3,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from hashlib import sha256
 import json
+import math
 import re
 from typing import Any
+
+from .lockfile import ReferenceSpec
+from .metrics import evaluate
 
 
 class CertificationValidationError(ValueError):
@@ -71,7 +75,10 @@ def validate_certification_supplemental(
     profile: str,
     raw_results: Mapping[str, object],
     supplemental_workload: object | None,
-) -> None:
+    supplemental_reference: object | None,
+    tolerance: object,
+    cv_limit: object,
+) -> list[dict[str, float]]:
     """Bind formal cache-on supplemental rows to its locked workload."""
     supplemental = raw_results.get("supplemental")
     if profile == "cache-on":
@@ -84,13 +91,99 @@ def validate_certification_supplemental(
                 "cache-on certification supplemental workload is missing"
             )
         validate_workload_coverage(supplemental_workload, supplemental)
-        return
+        if not isinstance(supplemental_reference, Mapping):
+            raise CertificationValidationError(
+                "cache-on certification supplemental reference is missing"
+            )
+        try:
+            reference = ReferenceSpec(
+                ttft_ms=float(supplemental_reference["ttft_ms"]),
+                prefill_tps=float(supplemental_reference["prefill_tps"]),
+                decode_tps=float(supplemental_reference["decode_tps"]),
+            )
+            normalized = [
+                {
+                    "round": int(row["round"]),
+                    "request": int(row["request"]),
+                    "ttft_ms": float(row["ttft_ms"]),
+                    "prefill_tps": float(row["prefill_tps"]),
+                    "decode_tps": float(row["decode_tps"]),
+                }
+                for row in supplemental
+            ]
+            tolerance_value = float(tolerance)
+            cv_limit_value = float(cv_limit)
+        except (KeyError, TypeError, ValueError, OverflowError) as error:
+            raise CertificationValidationError(
+                "cache-on certification supplemental metrics are invalid"
+            ) from error
+        values = (
+            reference.ttft_ms,
+            reference.prefill_tps,
+            reference.decode_tps,
+            tolerance_value,
+            cv_limit_value,
+            *(
+                value
+                for row in normalized
+                for value in (
+                    row["ttft_ms"],
+                    row["prefill_tps"],
+                    row["decode_tps"],
+                )
+            ),
+        )
+        if (
+            not all(math.isfinite(value) for value in values)
+            or min(
+                reference.ttft_ms,
+                reference.prefill_tps,
+                reference.decode_tps,
+                tolerance_value,
+                cv_limit_value,
+            )
+            <= 0
+            or any(
+                value < 0
+                for row in normalized
+                for value in (
+                    row["ttft_ms"],
+                    row["prefill_tps"],
+                    row["decode_tps"],
+                )
+            )
+        ):
+            raise CertificationValidationError(
+                "cache-on certification supplemental metrics are invalid"
+            )
+        try:
+            evaluation = evaluate(
+                normalized,
+                reference,
+                tolerance=tolerance_value,
+                cv_limit=cv_limit_value,
+            )
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            ZeroDivisionError,
+            OverflowError,
+        ) as error:
+            raise CertificationValidationError(
+                "cache-on certification supplemental metrics are invalid"
+            ) from error
+        if evaluation.status != "REPRODUCED":
+            raise CertificationValidationError(
+                "cache-on certification supplemental did not reproduce"
+            )
+        return normalized
     if profile == "cache-off":
         if supplemental is not None:
             raise CertificationValidationError(
                 "cache-off certification supplemental must be null or absent"
             )
-        return
+        return []
     raise CertificationValidationError(
         "certification profile must be cache-on or cache-off"
     )

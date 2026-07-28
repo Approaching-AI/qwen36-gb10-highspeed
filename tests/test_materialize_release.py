@@ -756,6 +756,83 @@ def test_final_release_verifier_rejects_invalid_certification_supplemental(
         verifier.verify_final_release(paths["lock"], root)
 
 
+def test_final_release_verifier_rejects_high_cv_certification_supplemental(
+    tmp_path: Path,
+) -> None:
+    materializer = load_tool("materialize_release")
+    verifier = load_tool("verify_final_release")
+    root, request = make_request(tmp_path, state="final")
+    paths = materializer.materialize_release(
+        request,
+        root,
+        root / "releases/v1.0.0",
+    )
+    lock = yaml.safe_load(paths["lock"].read_text(encoding="utf-8"))
+    machine = lock["provenance"]["certification"][0]
+    profile = machine["profiles"]["cache-on"]
+    old_raw_relative = profile["raw_results"]
+    old_raw_path = root / old_raw_relative
+    raw = json.loads(old_raw_path.read_text(encoding="utf-8"))
+    supplemental = raw["supplemental"]
+    assert isinstance(supplemental, list)
+    for row, value in zip(supplemental, (20.0, 25.0, 30.0), strict=True):
+        row.update(
+            {
+                "ttft_ms": value,
+                "prefill_tps": value * 32,
+                "decode_tps": value * 2.2,
+            }
+        )
+    raw_content = (json.dumps(raw, sort_keys=True, indent=2) + "\n").encode()
+    raw_digest = sha256(raw_content).hexdigest()
+    raw_path = old_raw_path.with_name(
+        f"{raw_digest}-{old_raw_path.name.split('-', 1)[1]}"
+    )
+    old_raw_path.unlink()
+    raw_path.write_bytes(raw_content)
+    raw_relative = raw_path.relative_to(root).as_posix()
+    profile.update({"raw_results": raw_relative, "raw_results_sha256": raw_digest})
+    next(
+        item
+        for item in lock["provenance"]["evidence"]
+        if item["path"] == old_raw_relative
+    ).update({"path": raw_relative, "sha256": raw_digest, "size": len(raw_content)})
+
+    old_machine_relative = machine["path"]
+    old_machine_path = root / old_machine_relative
+    document = json.loads(old_machine_path.read_text(encoding="utf-8"))
+    document["profiles"] = machine["profiles"]
+    machine_content = (
+        json.dumps(document, sort_keys=True, indent=2) + "\n"
+    ).encode()
+    machine_digest = sha256(machine_content).hexdigest()
+    machine_path = old_machine_path.with_name(
+        f"{machine_digest}-{old_machine_path.name.split('-', 1)[1]}"
+    )
+    old_machine_path.unlink()
+    machine_path.write_bytes(machine_content)
+    machine_relative = machine_path.relative_to(root).as_posix()
+    machine.update({"path": machine_relative, "sha256": machine_digest})
+    next(
+        item
+        for item in lock["provenance"]["evidence"]
+        if item["path"] == old_machine_relative
+    ).update(
+        {
+            "path": machine_relative,
+            "sha256": machine_digest,
+            "size": len(machine_content),
+        }
+    )
+    _write_yaml(paths["lock"], lock)
+
+    with pytest.raises(
+        verifier.FinalReleaseVerificationError,
+        match="supplemental",
+    ):
+        verifier.verify_final_release(paths["lock"], root)
+
+
 def test_final_release_verifier_rejects_fully_rehashed_false_certification(
     tmp_path: Path,
 ) -> None:
@@ -1329,6 +1406,62 @@ def test_materialization_rejects_invalid_certification_supplemental_coverage(
 
     with pytest.raises(tool.MaterializationError, match="supplemental"):
         tool.materialize_release(request, root, root / "releases/v1.0.0")
+
+
+def test_materialization_rejects_out_of_tolerance_certification_supplemental(
+    tmp_path: Path,
+) -> None:
+    tool = load_tool("materialize_release")
+    root, request = make_request(tmp_path, state="final")
+    request_data = yaml.safe_load(request.read_text(encoding="utf-8"))
+    evidence_path = root / request_data["certification_evidence"][0]
+    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+    raw_path = root / evidence["profiles"]["cache-on"]["raw_results"]
+    raw = json.loads(raw_path.read_text(encoding="utf-8"))
+    supplemental = raw["supplemental"]
+    assert isinstance(supplemental, list)
+    for row in supplemental:
+        row.update(
+            {
+                "ttft_ms": 100.0,
+                "prefill_tps": 100.0,
+                "decode_tps": 10.0,
+            }
+        )
+    raw_path.write_text(json.dumps(raw) + "\n", encoding="utf-8")
+
+    with pytest.raises(tool.MaterializationError, match="supplemental"):
+        tool.materialize_release(request, root, root / "releases/v1.0.0")
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "error_name"),
+    (
+        ("materialize_release", "MaterializationError"),
+        ("verify_final_release", "FinalReleaseVerificationError"),
+    ),
+)
+def test_locked_workload_loader_rejects_mismatched_bytes(
+    tmp_path: Path,
+    tool_name: str,
+    error_name: str,
+) -> None:
+    tool = load_tool(tool_name)
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "workload.yaml").write_text(
+        "requests:\n  - prompt: locked\n",
+        encoding="utf-8",
+    )
+    error = getattr(tool, error_name)
+
+    with pytest.raises(error, match="hash mismatch"):
+        tool._load_locked_yaml(
+            root,
+            "workload.yaml",
+            "0" * 64,
+            "locked workload",
+        )
 
 
 def test_materialization_rejects_non_candidate_signing_identity(

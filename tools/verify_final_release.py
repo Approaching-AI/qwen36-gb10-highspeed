@@ -57,6 +57,26 @@ def _load_yaml(path: Path, label: str) -> dict[str, Any]:
         ) from error
 
 
+def _load_locked_yaml(
+    root: Path,
+    value: object,
+    expected_sha256: object,
+    label: str,
+) -> tuple[str, dict[str, Any]]:
+    relative, path = _safe_file(root, value, label)
+    digest = _require_sha(expected_sha256, f"{label}.sha256")
+    try:
+        data = path.read_bytes()
+        document = _mapping(yaml.safe_load(data.decode("utf-8")), label)
+    except (OSError, UnicodeError, yaml.YAMLError) as error:
+        raise FinalReleaseVerificationError(
+            f"unable to read {label}: {path}"
+        ) from error
+    if sha256(data).hexdigest() != digest:
+        raise FinalReleaseVerificationError(f"{label} hash mismatch")
+    return relative, document
+
+
 def _load_json(path: Path, label: str) -> object:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -227,6 +247,9 @@ def _certification_rows(
     label: str,
     workload: object,
     supplemental_workload: object | None,
+    supplemental_reference: object | None,
+    tolerance: object,
+    cv_limit: object,
 ) -> list[dict[str, float]]:
     raw = _load_json(path, label)
     if not isinstance(raw, dict):
@@ -238,6 +261,9 @@ def _certification_rows(
             profile,
             raw,
             supplemental_workload,
+            supplemental_reference,
+            tolerance,
+            cv_limit,
         )
     except CertificationValidationError as error:
         raise FinalReleaseVerificationError(
@@ -584,13 +610,12 @@ def _verify_profiles(
             profile.get("compose_sha256"),
             f"profiles.{name}.compose",
         )
-        workload_relative = _assert_locked_file(
+        _, workload = _load_locked_yaml(
             root,
             profile.get("workload"),
             profile.get("workload_sha256"),
             f"profiles.{name}.workload",
         )
-        workload = _load_yaml(root / workload_relative, f"profiles.{name}.workload")
         raw_artifact, raw_relative = _artifact(
             {
                 "path": profile.get("raw_results"),
@@ -616,14 +641,10 @@ def _verify_profiles(
             )
 
         if name == "cache-on":
-            supplemental_workload_relative = _assert_locked_file(
+            _, supplemental_workload = _load_locked_yaml(
                 root,
                 profile.get("supplemental_workload"),
                 profile.get("supplemental_workload_sha256"),
-                "profiles.cache-on supplemental workload",
-            )
-            supplemental_workload = _load_yaml(
-                root / supplemental_workload_relative,
                 "profiles.cache-on supplemental workload",
             )
             _, supplemental_relative = _artifact(
@@ -869,22 +890,18 @@ def _verify_certification(
                 locked_profile.get("reference"),
                 f"profiles.{name}.reference",
             )
-            workload = _load_yaml(
-                _safe_file(
-                    root,
-                    locked_profile.get("workload"),
-                    f"certification {machine_id} {name} workload",
-                )[1],
+            _, workload = _load_locked_yaml(
+                root,
+                locked_profile.get("workload"),
+                locked_profile.get("workload_sha256"),
                 f"certification {machine_id} {name} workload",
             )
             supplemental_workload: object | None = None
             if name == "cache-on":
-                supplemental_workload = _load_yaml(
-                    _safe_file(
-                        root,
-                        locked_profile.get("supplemental_workload"),
-                        f"certification {machine_id} cache-on supplemental workload",
-                    )[1],
+                _, supplemental_workload = _load_locked_yaml(
+                    root,
+                    locked_profile.get("supplemental_workload"),
+                    locked_profile.get("supplemental_workload_sha256"),
                     f"certification {machine_id} cache-on supplemental workload",
                 )
             _reproduced(
@@ -894,6 +911,9 @@ def _verify_certification(
                     f"certification {machine_id} {name} raw results",
                     workload,
                     supplemental_workload,
+                    locked_profile.get("supplemental_result"),
+                    locked_profile.get("tolerance"),
+                    locked_profile.get("cv_limit"),
                 ),
                 reference,
                 f"certification {machine_id} {name}",

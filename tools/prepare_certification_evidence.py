@@ -415,6 +415,7 @@ def _run_artifacts(
     candidate_lock_sha256: str,
     locked_hashes: dict[str, str],
     profile_spec: ProfileSpec,
+    supplemental_reference: object | None,
     hardware: dict[str, Any],
     snapshots: dict[Path, FileSnapshot],
 ) -> RunEvidence:
@@ -589,6 +590,9 @@ def _run_artifacts(
             profile,
             raw_results,
             supplemental_workload,
+            supplemental_reference,
+            profile_spec.tolerance,
+            profile_spec.cv_limit,
         )
     except CertificationValidationError as error:
         raise EvidenceError(
@@ -847,6 +851,7 @@ def prepare_evidence(
                 candidate_snapshot.sha256,
                 locked_values[name],
                 loaded_lock.profiles[name],
+                raw_profiles[name].get("supplemental_result"),
                 raw_hardware,
                 snapshots,
             )

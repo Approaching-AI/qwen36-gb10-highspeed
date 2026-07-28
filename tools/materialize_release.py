@@ -110,6 +110,31 @@ def _load_yaml(path: Path, label: str) -> dict[str, Any]:
     return _mapping(value, label)
 
 
+def _load_yaml_with_sha(
+    path: Path,
+    label: str,
+) -> tuple[dict[str, Any], str]:
+    try:
+        data = path.read_bytes()
+        value = yaml.safe_load(data.decode("utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as error:
+        raise MaterializationError(f"unable to read {label}: {path}") from error
+    return _mapping(value, label), sha256(data).hexdigest()
+
+
+def _load_locked_yaml(
+    root: Path,
+    value: object,
+    expected_sha256: object,
+    label: str,
+) -> dict[str, Any]:
+    _, path = _repository_path(root, value, label)
+    document, actual_sha256 = _load_yaml_with_sha(path, label)
+    if actual_sha256 != expected_sha256:
+        raise MaterializationError(f"{label} hash mismatch")
+    return document
+
+
 def _sha256_file(path: Path) -> str:
     digest = sha256()
     with path.open("rb") as handle:
@@ -306,6 +331,9 @@ def _certification_raw_rows(
     profile: str,
     workload: object,
     supplemental_workload: object | None,
+    supplemental_reference: object | None,
+    tolerance: object,
+    cv_limit: object,
 ) -> list[dict[str, float]]:
     raw = _read_json(path, f"{profile} raw results")
     if not isinstance(raw, dict):
@@ -317,6 +345,9 @@ def _certification_raw_rows(
             profile,
             raw,
             supplemental_workload,
+            supplemental_reference,
+            tolerance,
+            cv_limit,
         )
     except CertificationValidationError as error:
         raise MaterializationError(
@@ -387,7 +418,10 @@ def _profiles(
             raw.get("workload"),
             f"profiles.{name}.workload",
         )
-        workload = _load_yaml(workload_path, f"profiles.{name}.workload")
+        workload, workload_sha256 = _load_yaml_with_sha(
+            workload_path,
+            f"profiles.{name}.workload",
+        )
         raw_relative, raw_path = _repository_path(
             root,
             raw.get("raw_results"),
@@ -398,7 +432,7 @@ def _profiles(
             "compose_file": compose_relative,
             "health_url": "http://127.0.0.1:30000/health",
             "workload": workload_relative,
-            "workload_sha256": _sha256_file(workload_path),
+            "workload_sha256": workload_sha256,
             "reference": _reference(_raw_rows(raw_path, name, workload), name),
             "tolerance": 0.05,
             "cv_limit": 0.03,
@@ -421,13 +455,13 @@ def _profiles(
                 supplemental,
                 "profiles.cache-on.supplemental_workload",
             )
-            supplemental_workload = _load_yaml(
+            supplemental_workload, supplemental_workload_sha256 = _load_yaml_with_sha(
                 supplemental_path,
                 "profiles.cache-on.supplemental_workload",
             )
             profile_lock["supplemental_workload"] = supplemental_relative
-            profile_lock["supplemental_workload_sha256"] = _sha256_file(
-                supplemental_path
+            profile_lock["supplemental_workload_sha256"] = (
+                supplemental_workload_sha256
             )
             supplemental_raw_relative, supplemental_raw_path = _repository_path(
                 root,
@@ -1017,35 +1051,28 @@ def _certification(
                 evidence_profile.get("raw_results"),
                 f"certification {machine_id} {name} raw results",
             )
-            workload_relative, workload_path = _repository_path(
+            workload = _load_locked_yaml(
                 root,
                 locked_profile.get("workload"),
+                locked_profile.get("workload_sha256"),
                 f"certification {machine_id} {name} workload",
             )
-            del workload_relative
             supplemental_workload: object | None = None
             if name == "cache-on":
-                (
-                    supplemental_relative,
-                    supplemental_path,
-                ) = _repository_path(
+                supplemental_workload = _load_locked_yaml(
                     root,
                     locked_profile.get("supplemental_workload"),
-                    f"certification {machine_id} cache-on supplemental workload",
-                )
-                del supplemental_relative
-                supplemental_workload = _load_yaml(
-                    supplemental_path,
+                    locked_profile.get("supplemental_workload_sha256"),
                     f"certification {machine_id} cache-on supplemental workload",
                 )
             rows = _certification_raw_rows(
                 raw_path,
                 name,
-                _load_yaml(
-                    workload_path,
-                    f"certification {machine_id} {name} workload",
-                ),
+                workload,
                 supplemental_workload,
+                locked_profile.get("supplemental_result"),
+                locked_profile.get("tolerance"),
+                locked_profile.get("cv_limit"),
             )
             reference = locked_profile["reference"]
             evaluation = evaluate(

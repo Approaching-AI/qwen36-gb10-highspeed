@@ -144,6 +144,11 @@ def _candidate_lock(root: Path) -> dict[str, object]:
     profiles["cache-on"]["supplemental_workload_sha256"] = _sha256(
         supplemental
     )
+    profiles["cache-on"]["supplemental_result"] = {
+        "ttft_ms": 25.0,
+        "prefill_tps": 800.0,
+        "decode_tps": 55.0,
+    }
     return {
         "schema_version": 1,
         "release": "v1.0.0",
@@ -1175,6 +1180,27 @@ def test_preparation_binds_certification_supplemental_rows_to_profile(
                 "decode_tps": 55.0,
             }
         ]
+    _write_json(path, document)
+
+    _assert_rejected(evidence_fixture, "supplemental")
+
+
+def test_preparation_rejects_negative_certification_supplemental_metrics(
+    evidence_fixture: EvidenceFixture,
+) -> None:
+    path = evidence_fixture.cache_on_run / "raw-results.json"
+    document = _read_json(path)
+    supplemental = document["supplemental"]
+    assert isinstance(supplemental, list)
+    for row in supplemental:
+        assert isinstance(row, dict)
+        row.update(
+            {
+                "ttft_ms": -999.0,
+                "prefill_tps": -999.0,
+                "decode_tps": -999.0,
+            }
+        )
     _write_json(path, document)
 
     _assert_rejected(evidence_fixture, "supplemental")
