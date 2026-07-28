@@ -102,7 +102,7 @@ def test_candidate_uses_a_lowercase_oci_repository_name() -> None:
     )
 
 
-def test_candidate_propagates_configured_proxy_to_buildkit() -> None:
+def test_candidate_reuses_the_native_docker_builder() -> None:
     workflow = load_workflow("candidate.yml")
     candidate = workflow["jobs"]["candidate"]
     setup = next(
@@ -111,18 +111,10 @@ def test_candidate_propagates_configured_proxy_to_buildkit() -> None:
         if step["name"] == "Set up Buildx"
     )
 
-    assert candidate["env"]["BUILDKIT_HTTP_PROXY"] == (
-        "${{ vars.QWEN36_BUILDKIT_HTTP_PROXY }}"
-    )
-    assert candidate["env"]["BUILDKIT_HTTPS_PROXY"] == (
-        "${{ vars.QWEN36_BUILDKIT_HTTPS_PROXY }}"
-    )
+    assert "BUILDKIT_HTTP_PROXY" not in candidate["env"]
+    assert "BUILDKIT_HTTPS_PROXY" not in candidate["env"]
     assert "BUILDKIT_NO_PROXY" not in candidate["env"]
-    assert setup["with"]["driver-opts"] == (
-        "network=host\n"
-        "env.http_proxy=${{ env.BUILDKIT_HTTP_PROXY }}\n"
-        "env.https_proxy=${{ env.BUILDKIT_HTTPS_PROXY }}\n"
-    )
+    assert setup["with"] == {"driver": "docker"}
 
 
 def test_final_release_is_tag_only_and_never_uses_the_gb10_runner() -> None:
