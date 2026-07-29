@@ -113,12 +113,15 @@ def test_container_applies_hash_pinned_security_upgrades() -> None:
         "python-multipart==0.0.32",
         "starlette==1.3.1",
         "pyasn1==0.6.4",
-        "opencv-python-headless==5.0.0.93",
-        "av==18.0.0",
-        "decord2==3.4.0",
     ):
         assert requirement in requirements
-    assert requirements.count("--hash=sha256:") == 7
+    for unused_media_requirement in (
+        "opencv-python-headless",
+        "av==",
+        "decord2",
+    ):
+        assert unused_media_requirement not in requirements
+    assert requirements.count("--hash=sha256:") == 4
     assert "COPY security-requirements.txt" in dockerfile
     assert "--require-hashes" in dockerfile
     assert "--no-deps" in dockerfile
@@ -133,8 +136,10 @@ def test_container_applies_hash_pinned_security_upgrades() -> None:
         "libssl3t64_3.0.13-0ubuntu3.11_arm64.deb"
     ) in dockerfile
     assert "sha256sum --check --strict" in dockerfile
-    assert "pip uninstall --yes cache-dit diffusers moviepy" in dockerfile
-    assert "python3 /opt/qwen36/source/relink_ffmpeg.py" in dockerfile
+    assert "datamodel-code-generator" in dockerfile
+    assert "opencv-python-headless" in dockerfile
+    assert "decord2" in dockerfile
+    assert "relink_ffmpeg.py" not in dockerfile
 
 
 def test_candidate_reuses_the_native_docker_builder() -> None:

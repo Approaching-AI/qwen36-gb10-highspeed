@@ -61,9 +61,6 @@ def test_security_downloads_are_hash_locked_without_vendored_binaries() -> None:
         "98961f09af294bdfb96a8a9418d48cba89efc9d2a7460975904484106071ae79",
     }
     expected_wheel_hashes = {
-        "4d683b7747a0ba9222b8a5f81e41db5f796e7f64473454ec4fe2548e083c2fa0",
-        "f4ca81aa56aea80ecaaf1a285d8db9ea8aeda14cc929218255ad3419ea8a4a0e",
-        "840bd717c21e5c11cadadc022a823315ea417f961213d06b4df010e019eb16f4",
         "d9c7f76c0673154f044e9d78c8655fb4213f6ca31a836df48b40fe5d187717b9",
         "deda9277cfd454080ec40b207fb6df82206a3a2688735233cdcd8d3d565f088b",
         "ff6d3f776f16878c894e52e107296ffc890e913c611b1a4ec6c44e2821fe2e23",
@@ -82,6 +79,28 @@ def test_security_downloads_are_hash_locked_without_vendored_binaries() -> None:
     assert "attempt=1;" in dockerfile
     assert 'if [ "$attempt" -ge 3 ]; then exit 1; fi;' in dockerfile
     assert "attempt=$((attempt + 1));" in dockerfile
+
+
+def test_text_runtime_removes_unused_media_and_codegen_packages() -> None:
+    dockerfile = Path("container/Dockerfile").read_text(encoding="utf-8")
+    manifest = Path("container/source-manifest.txt").read_text(encoding="utf-8")
+    requirements = Path("container/security-requirements.txt").read_text(
+        encoding="utf-8"
+    )
+
+    for package in (
+        "datamodel-code-generator",
+        "opencv-python",
+        "opencv-python-headless",
+        "av",
+        "decord",
+        "decord2",
+    ):
+        assert package in dockerfile
+    for package in ("opencv-python-headless", "av==", "decord2"):
+        assert package not in requirements
+    assert "relink_ffmpeg" not in dockerfile
+    assert "relink_ffmpeg" not in manifest
 
 
 def test_compose_profiles_mount_only_models_read_only_and_results_writable() -> None:

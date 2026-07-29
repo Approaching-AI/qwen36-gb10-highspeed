@@ -304,20 +304,11 @@
     },
     {
       "kind": "security-control",
-      "path": "relink_ffmpeg.py",
-      "installed_path": "/opt/qwen36/source/relink_ffmpeg.py",
-      "source_sha256": "ef03e8d8fce12f58c1dba0d90e523d7847d12cf07b760caf1ece328c80b2049d",
-      "destination_sha256": "ef03e8d8fce12f58c1dba0d90e523d7847d12cf07b760caf1ece328c80b2049d",
-      "size": 3428,
-      "base_sha256": null
-    },
-    {
-      "kind": "security-control",
       "path": "security-requirements.txt",
       "installed_path": "/opt/qwen36/source/security-requirements.txt",
-      "source_sha256": "0f3cc500a94830b60b0791cdd64c5f616e9fa91c583fe318a2234d60e3a9fc87",
-      "destination_sha256": "0f3cc500a94830b60b0791cdd64c5f616e9fa91c583fe318a2234d60e3a9fc87",
-      "size": 725,
+      "source_sha256": "15136ffb6c00d116cddb681e4266511b8841360f8e4a74fa231d4f0d843775a2",
+      "destination_sha256": "15136ffb6c00d116cddb681e4266511b8841360f8e4a74fa231d4f0d843775a2",
+      "size": 411,
       "base_sha256": null
     },
     {

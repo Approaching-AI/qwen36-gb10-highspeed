@@ -18,7 +18,6 @@ RUN test "${BASE_IMAGE#*@sha256:}" != "${BASE_IMAGE}" \
 
 COPY source-manifest.txt /opt/qwen36/source-manifest.txt
 COPY verify_image.py /opt/qwen36/verify_image.py
-COPY relink_ffmpeg.py /opt/qwen36/source/relink_ffmpeg.py
 COPY security-requirements.txt /opt/qwen36/source/security-requirements.txt
 COPY licenses/ /opt/qwen36/source/licenses/
 COPY licenses/ /opt/qwen36/licenses/
@@ -63,8 +62,16 @@ RUN set -eu; \
       attempt=$((attempt + 1)); \
       sleep 2; \
     done; \
-    python3 -m pip uninstall --yes cache-dit diffusers moviepy
-RUN python3 /opt/qwen36/source/relink_ffmpeg.py
+    python3 -m pip uninstall --yes \
+      cache-dit \
+      datamodel-code-generator \
+      diffusers \
+      moviepy \
+      opencv-python \
+      opencv-python-headless \
+      av \
+      decord \
+      decord2
 RUN mkdir -p \
       /opt/qwen36/patches \
       /opt/qwen36/moe-config \
