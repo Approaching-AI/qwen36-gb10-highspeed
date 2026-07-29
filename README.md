@@ -53,9 +53,10 @@ including a DGX Spark of the same specification. Other GPUs, drivers, kernels,
 firmware, or power conditions may run in compatibility mode but cannot produce
 a strict reproduction result.
 
-Model weights are not included in the image or Git repository. The host
-downloads the main-model and DFlash weights from pinned revisions, verifies
-every file, and mounts both directories read-only. Keeping model weights
+Model weights are not included in the image or Git repository. The host first
+verifies existing main-model and DFlash files against the release manifest and
+downloads only missing or mismatched files from pinned revisions, then mounts
+both directories read-only. Keeping model weights
 outside the image allows the runtime to be audited, upgraded, and signed
 independently and avoids redistributing approximately 68 GiB of weights.
 
@@ -103,9 +104,10 @@ ModelScope. You can also select a source explicitly:
 ./reproduce.sh cache-on --source modelscope --verify
 ```
 
-The first run creates a local Python environment, downloads and verifies
-models, verifies the image signature, pulls the image by digest, starts the
-service, and runs three benchmark rounds. See the [Complete Reproduction Guide](docs/en/reproduction.md)
+The first run creates a local Python environment, verifies and reuses matching
+local models (downloading only files that are absent or invalid), verifies the
+image signature, pulls the image by digest, starts the service, and runs three
+benchmark rounds. See the [Complete Reproduction Guide](docs/en/reproduction.md)
 for the complete workflow and [Troubleshooting](docs/en/troubleshooting.md) for
 host checks and image-verification failures.
 

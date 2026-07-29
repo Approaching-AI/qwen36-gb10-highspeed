@@ -4,7 +4,7 @@
 
 Before public release, this procedure validates the optimized `cache-on` and `cache-off` configurations on the original GB10 from a clean checkout of the private repository. A successful run receives `PRIVATE_REFERENCE_VALIDATED` status. It establishes only a candidate baseline on the first reference machine; it does not equal a formal public release and does not prove that anyone else can reproduce the result on equivalent hardware.
 
-`STABLE_RELEASE` must remain `UNRELEASED` until the DFlash legal review, per-file equivalence proof for complete Hugging Face and ModelScope downloads, image signing and supply-chain materials, and validation on a second independent GB10 are all complete.
+`STABLE_RELEASE` must remain `UNRELEASED` until the DFlash legal review, a locally verified per-file model manifest, image signing and supply-chain materials, and validation on a second independent GB10 are all complete.
 
 ## 1. Security Boundary
 
@@ -17,7 +17,7 @@ Private validation must satisfy every condition below:
 5. For `cache-on`, run three cold-cache core workload rounds followed by three supplemental cache-hit rounds. For `cache-off`, run three cold-cache core rounds. Every metric for both profiles must have CV no greater than 3%.
 6. Manually confirm use of the NVIDIA-supplied 240W power adapter before setting the power attestation. Never make a false attestation to pass the gate.
 
-Models never enter Git, an artifact, or the image. Existing models are only inputs to private reference-machine validation. A formal public candidate must still download the pinned revisions independently from Hugging Face and ModelScope and prove per-file equivalence. A single local hash result is not dual-source proof.
+Models never enter Git, an artifact, or the image. The formal public candidate recomputes the complete manifest for the existing fixed-version model directories before inference and again after benchmarking. Pinned Hugging Face and ModelScope revisions remain fallback download locations for users, but unchanged weights are not downloaded again merely to validate the inference engine.
 
 ## 2. Run Both Profiles
 
@@ -64,7 +64,7 @@ The materializer recomputes three-round statistics, verifies that both runs carr
 
 After private evidence passes, the formal candidate process must still:
 
-1. Download the locked models independently from Hugging Face and ModelScope on a protected runner and prove that the two sources are byte-identical.
+1. Recompute and lock the complete manifest of the protected runner's existing fixed-version models, then prove the files remain unchanged across inference benchmarking.
 2. Build and lock the image by registry digest, then generate a Cosign signature, provenance, SBOM, and vulnerability report.
 3. Complete the legal review for DFlash download and delivery boundaries.
 4. Reproduce both profiles from a clean environment on a second independent GB10 of the same specification, using distinct device-identity commitments and a human attestation to pass the two-machine gate.

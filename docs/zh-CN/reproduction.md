@@ -4,7 +4,7 @@
 
 ## 1. 选择可认证 release
 
-严格复现应在正式 tag 的干净目录执行。仓库根目录的 `STABLE_RELEASE` 给出默认 release；对应的 `releases/<version>/release-lock.yaml` 必须存在，并锁定 Git commit、两个模型的双源 revisions、逐文件哈希、镜像 digest、Cosign 身份、硬件指纹、workload 和参考结果。
+严格复现应在正式 tag 的干净目录执行。仓库根目录的 `STABLE_RELEASE` 给出默认 release；对应的 `releases/<version>/release-lock.yaml` 必须存在，并锁定 Git commit、两个模型的备用下载源 revisions、本地验证过的逐文件哈希、镜像 digest、Cosign 身份、硬件指纹、workload 和参考结果。
 
 如果 release 只有 `CANDIDATE` 状态，或者缺少本地 release lock，它还不能作为公开的一键复现版本。认证等级含义见[项目首页](../../README.zh-CN.md#验收结论)。
 
@@ -54,7 +54,7 @@ python3 -m venv .venv
 - `--source huggingface`：只访问锁定的 Hugging Face revision。
 - `--source modelscope`：只访问锁定的 ModelScope revision，适合 Hugging Face 连接不稳定的网络。
 
-每个文件写入同目录的 `.part` 路径，支持 HTTP Range 时从已有偏移继续。只有大小和 SHA256 同时匹配 release manifest 后才会原子改名。两个平台的 Git revision 可以不同，但运行必需文件必须逐字节一致。
+已有文件只要大小与 SHA256 匹配 release manifest，就会在无网络访问的情况下直接复用。缺失或无效文件写入同目录的 `.part` 路径，支持 HTTP Range 时从已有偏移继续；只有大小和 SHA256 同时匹配后才会原子改名。任何与候选机验证 manifest 不一致的下载内容都会被拒绝。
 
 执行器随后会：
 

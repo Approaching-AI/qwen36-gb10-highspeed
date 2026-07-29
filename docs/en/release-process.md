@@ -17,7 +17,7 @@ Repository administrators must configure two GitHub Environments:
 
 Before the formal candidate workflow is available, maintainers may use [Private Reference-Machine Validation](private-validation.md) to validate both profiles on the original optimized machine. This stage must begin from a clean checkout of private-repository `main`, build from the pinned base image with no cache, and recompute SHA256 for every existing host model file. The only valid outcomes are `PRIVATE_REFERENCE_VALIDATED` and `INVALID_RUN`; do not label the result `REFERENCE_VALIDATED`, `REPRODUCED`, or `REPRODUCED_ON_SECOND_GB10`.
 
-Private evidence only freezes first-machine reference performance and exercises the delivery path. It does not include formal dual-source model equivalence, a candidate registry digest, Cosign signature, SBOM, legal approval, or second independent GB10 evidence. After private reference-machine validation, `STABLE_RELEASE` therefore remains `UNRELEASED`, and no formal tag or GitHub Release may be created.
+Private evidence only freezes first-machine reference performance and exercises the delivery path. It does not include a candidate registry digest, Cosign signature, SBOM, legal approval, or second independent GB10 evidence. After private reference-machine validation, `STABLE_RELEASE` therefore remains `UNRELEASED`, and no formal tag or GitHub Release may be created.
 
 ## 2. Generate the Candidate Delivery
 
@@ -27,7 +27,7 @@ Manually run `.github/workflows/candidate.yml` from the protected branch commit 
 2. Builds an ARM64 image from the pinned base image and uses only its digest afterward.
 3. Uses the candidate workflow's GitHub OIDC identity for Cosign signing and build provenance.
 4. Generates an SPDX SBOM and uses Grype to block High/Critical vulnerabilities.
-5. Fully downloads the pinned Hugging Face and ModelScope revisions of the main model and DFlash and proves per-file equivalence; weights never enter the image or an artifact.
+5. Computes a per-file size and SHA256 manifest for the fixed main-model and DFlash directories already on the runner, uses those exact files for inference, and recomputes the manifests after benchmarking. The lock retains pinned Hugging Face and ModelScope revisions as download locations, but candidate validation does not redownload unchanged weights.
 6. Recaptures temperature, available unified memory, thermal slowdown, GPU use, and toolchain state before each profile, then runs `cache-on`, `cache-on-hit`, and `cache-off`.
 7. Writes a recomputable certification record for the first machine and runs `materialize_release.py --state candidate`.
 8. Packs `.data/release/...` and `.data/candidate/<version>/...` unchanged into one `tar.gz`, then uploads the candidate handoff artifact. Tar preserves the top-level hidden `.data` directory; normalization by the GitHub artifact's outer ZIP does not alter the layout inside the tar archive.
@@ -52,6 +52,8 @@ export QWEN36_POWER_SUPPLY_ATTESTED=1  # Confirm the second machine uses the NVI
 ```
 
 Both runs must return `REPRODUCED`. Use `machine-1.json` from the candidate artifact as the public schema for the second-machine evidence: assign a different non-sensitive `machine_id`, bind the same release, image digest, profile/Compose/workload SHA256 values, and reference both runs' `raw-results.json` and `environment.json`. The second evidence file's `hardware_fingerprint_sha256` must use the measured value from that machine's environment report. The two machines may have their own hardware fingerprints as long as both satisfy the same locked constraints and at least one matches the candidate reference fingerprint.
+
+When the second machine already contains files matching the release manifest, `reproduce.sh` verifies and reuses them without downloading model weights.
 
 Also copy `device_identity_commitment_sha256` from the environment report, and set `independent_physical_machine_attested: true` only after a human confirms this is another independent physical GB10. The candidate's random salt prevents direct correlation of commitments across candidate versions, and raw machine-id is never public. Different commitments prove only different Linux machine identities; physical independence remains an explicit human trust gate, not TPM remote attestation. Do not copy the first machine's raw results or commitment. The materializer rejects an identical device identity, identical raw-result hash, or missing human attestation, and recomputes all three metrics and the complete HostReport (`strict_ok`, empty `issues`, Linux/ARM64, exact GB10 model, driver, CUDA, firmware, Docker architecture, unified memory, temperature/thermal slowdown, power attestation, disk, and the hardware fingerprint recomputed from measured fields).
 

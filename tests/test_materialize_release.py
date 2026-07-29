@@ -521,6 +521,92 @@ def test_candidate_materialization_writes_valid_lock_and_checksums(
         assert (root / relative).is_file(), relative
 
 
+def test_candidate_materialization_accepts_one_locally_verified_manifest(
+    tmp_path: Path,
+) -> None:
+    tool = load_tool("materialize_release")
+    verifier = load_tool("verify_final_release")
+    root, request = make_request(tmp_path, state="final")
+    data = yaml.safe_load(request.read_text(encoding="utf-8"))
+    for model in data["models"].values():
+        model["manifest"] = model.pop("manifests")["canonical"]
+    _write_yaml(request, data)
+
+    paths = tool.materialize_release(
+        request,
+        root,
+        root / "releases/v1.0.0",
+    )
+
+    lock = yaml.safe_load(paths["lock"].read_text(encoding="utf-8"))
+    for model in lock["models"].values():
+        assert set(model) >= {
+            "directory",
+            "sources",
+            "files",
+            "manifest_path",
+            "manifest_sha256",
+        }
+        assert "manifest_paths" not in model
+        assert "manifests" not in model
+        assert (root / model["manifest_path"]).is_file()
+    verifier.verify_final_release(paths["lock"], root)
+
+
+@pytest.mark.parametrize("mode", ("both", "missing"))
+def test_candidate_materialization_rejects_ambiguous_local_manifest_schema(
+    tmp_path: Path,
+    mode: str,
+) -> None:
+    tool = load_tool("materialize_release")
+    root, request = make_request(tmp_path)
+    data = yaml.safe_load(request.read_text(encoding="utf-8"))
+    model = data["models"]["main"]
+    if mode == "both":
+        model["manifest"] = model["manifests"]["canonical"]
+    else:
+        model.pop("manifests")
+    _write_yaml(request, data)
+
+    with pytest.raises(
+        tool.MaterializationError,
+        match="exactly one of manifest or manifests",
+    ):
+        tool.materialize_release(
+            request,
+            root,
+            root / ".data/candidate/v1.0.0",
+        )
+
+
+def test_final_verifier_rejects_tampered_local_model_manifest(
+    tmp_path: Path,
+) -> None:
+    materializer = load_tool("materialize_release")
+    verifier = load_tool("verify_final_release")
+    root, request = make_request(tmp_path, state="final")
+    data = yaml.safe_load(request.read_text(encoding="utf-8"))
+    for model in data["models"].values():
+        model["manifest"] = model.pop("manifests")["canonical"]
+    _write_yaml(request, data)
+    paths = materializer.materialize_release(
+        request,
+        root,
+        root / "releases/v1.0.0",
+    )
+    lock = yaml.safe_load(paths["lock"].read_text(encoding="utf-8"))
+    manifest_path = root / lock["models"]["main"]["manifest_path"]
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["files"][0]["sha256"] = "0" * 64
+    _write_yaml(manifest_path, manifest)
+
+    with pytest.raises(
+        verifier.FinalReleaseVerificationError,
+        match="hash or size mismatch",
+    ):
+        verifier.verify_final_release(paths["lock"], root)
+
+
 def test_final_materialization_persists_all_release_evidence(
     tmp_path: Path,
 ) -> None:

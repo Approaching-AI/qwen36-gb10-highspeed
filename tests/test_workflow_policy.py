@@ -152,18 +152,13 @@ def test_candidate_reuses_the_native_docker_builder() -> None:
     assert setup["with"] == {"driver": "docker"}
 
 
-def test_candidate_scopes_proxy_to_build_and_model_download_steps() -> None:
+def test_candidate_scopes_proxy_to_build_only() -> None:
     workflow = load_workflow("candidate.yml")
     candidate = workflow["jobs"]["candidate"]
     image_build = next(
         step
         for step in candidate["steps"]
         if step["name"] == "Build and push ARM64 candidate image"
-    )
-    source_proof = next(
-        step
-        for step in candidate["steps"]
-        if step["name"] == "Verify canonical cache and both public sources"
     )
 
     assert "HTTP_PROXY" not in candidate["env"]
@@ -174,15 +169,6 @@ def test_candidate_scopes_proxy_to_build_and_model_download_steps() -> None:
     assert "HTTP_PROXY=${{ vars.QWEN36_DOWNLOAD_HTTP_PROXY }}" in build_args
     assert "HTTPS_PROXY=${{ vars.QWEN36_DOWNLOAD_HTTPS_PROXY }}" in build_args
     assert "NO_PROXY=${{ vars.QWEN36_DOWNLOAD_NO_PROXY }}" in build_args
-    assert source_proof["env"]["HTTP_PROXY"] == (
-        "${{ vars.QWEN36_DOWNLOAD_HTTP_PROXY }}"
-    )
-    assert source_proof["env"]["HTTPS_PROXY"] == (
-        "${{ vars.QWEN36_DOWNLOAD_HTTPS_PROXY }}"
-    )
-    assert source_proof["env"]["NO_PROXY"] == (
-        "${{ vars.QWEN36_DOWNLOAD_NO_PROXY }}"
-    )
 
 
 def test_candidate_reuses_only_a_checksum_verified_preinstalled_cosign() -> None:
@@ -243,7 +229,7 @@ def test_final_release_is_tag_only_and_never_uses_the_gb10_runner() -> None:
         assert int(job["timeout-minutes"]) > 0
 
 
-def test_candidate_builds_signs_proves_sources_and_benchmarks_in_order() -> None:
+def test_candidate_builds_signs_verifies_local_models_and_benchmarks_in_order() -> None:
     workflow = load_workflow("candidate.yml")
     steps = _steps(workflow)
     names = [step["name"] for step in steps]
@@ -258,10 +244,12 @@ def test_candidate_builds_signs_proves_sources_and_benchmarks_in_order() -> None
         "Attest build provenance",
         "Preserve provenance bundle",
         "Verify and pull signed digest",
+        "Record local model manifests",
         "Capture cache-on host state",
         "Benchmark cache-on",
         "Capture cache-off host state",
         "Benchmark cache-off",
+        "Reverify local model manifests",
         "Record first-machine certification",
         "Materialize immutable candidate",
         "Package candidate handoff",
@@ -284,15 +272,11 @@ def test_candidate_builds_signs_proves_sources_and_benchmarks_in_order() -> None
     assert "candidate.yml@$GITHUB_REF" in rendered
     assert "candidate-${{ github.run_id }}" in rendered
 
-    assert '--download-source "$source"' in rendered
-    assert "download_source huggingface main" in rendered
-    assert "download_source huggingface draft" in rendered
-    assert "download_source modelscope main" in rendered
-    assert "download_source modelscope draft" in rendered
-    assert not re.search(
-        r"cp .*canonical\.yaml.*(?:huggingface|modelscope)\.yaml",
-        rendered,
-    )
+    assert "--download-source" not in rendered
+    assert "source-proof" not in rendered
+    assert "main-local.yaml" in rendered
+    assert "draft-local.yaml" in rendered
+    assert "--compare" in rendered
     assert "cache-on-hit.yaml" in rendered
     assert (
         '"supplemental_raw_results": f"{relative}/cache-on-hit-raw.json"'
@@ -300,7 +284,6 @@ def test_candidate_builds_signs_proves_sources_and_benchmarks_in_order() -> None
     )
     assert "verify_server_state.py cache-on" in rendered
     assert "verify_server_state.py cache-off" in rendered
-    assert "modelscope-load-proof" in rendered
 
     cache_on_capture = next(
         step for step in steps if step["name"] == "Capture cache-on host state"
@@ -310,6 +293,21 @@ def test_candidate_builds_signs_proves_sources_and_benchmarks_in_order() -> None
     )
     assert "cache-on-host-report.json" in str(cache_on_capture["run"])
     assert "cache-off-host-report.json" in str(cache_off_capture["run"])
+
+
+def test_candidate_binds_local_models_to_committed_test15_manifests() -> None:
+    steps = _steps(load_workflow("candidate.yml"))
+    record = next(
+        step for step in steps if step["name"] == "Record local model manifests"
+    )
+    run = str(record["run"])
+    baseline = (
+        "validation/private-reference/"
+        "20260714T134918Z-eb706d230c41/model-manifests"
+    )
+
+    assert f'--compare "{baseline}/main.yaml"' in run
+    assert f'--compare "{baseline}/draft.yaml"' in run
 
 
 def test_candidate_binds_supply_chain_and_first_machine_evidence() -> None:

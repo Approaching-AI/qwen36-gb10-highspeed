@@ -17,7 +17,7 @@
 
 正式候选工作流投入使用前，维护者可以按[私有参考机验证](private-validation.md)在原优化机器上验证两套 profile。这个阶段必须从私有仓库 `main` 的干净 checkout 开始，在本机用固定基础镜像执行无缓存构建，并将宿主机已有模型完整重算 SHA256。结果只能是 `PRIVATE_REFERENCE_VALIDATED` 或 `INVALID_RUN`，不能写成 `REFERENCE_VALIDATED`、`REPRODUCED` 或 `REPRODUCED_ON_SECOND_GB10`。
 
-私有证据仅用于冻结第一台机器的参考性能和排查交付流程。它不包含正式双源模型等价证明、候选 registry digest、Cosign 签名、SBOM、法律批准或第二台独立 GB10 证据。因此，完成私有参考机验证后，`STABLE_RELEASE` 仍须保持 `UNRELEASED`，不能创建正式 tag 或 GitHub Release。
+私有证据仅用于冻结第一台机器的参考性能和排查交付流程。它不包含候选 registry digest、Cosign 签名、SBOM、法律批准或第二台独立 GB10 证据。因此，完成私有参考机验证后，`STABLE_RELEASE` 仍须保持 `UNRELEASED`，不能创建正式 tag 或 GitHub Release。
 
 ## 2. 生成候选交付包
 
@@ -27,7 +27,7 @@
 2. 从固定基础镜像构建 ARM64 image，并只用 digest 继续执行。
 3. 通过候选工作流的 GitHub OIDC 身份完成 Cosign 签名和构建来源证明。
 4. 生成 SPDX SBOM，以 Grype 阻止 High/Critical 漏洞。
-5. 分别完整下载 Hugging Face 与 ModelScope 的主模型和 DFlash 固定 revision，逐文件证明两源等价；权重不进入镜像或 artifact。
+5. 对 runner 上已有的固定版本主模型和 DFlash 计算逐文件大小与 SHA256 清单，直接用这些文件验证推理，并在 benchmark 后再次计算和比对。lock 仍保留 Hugging Face 与 ModelScope 的固定 revision 作为缺失文件的下载位置，但候选验证不重复下载未变化的权重。
 6. 在每个 profile 启动前重新捕获温度、可用统一内存、热降频、GPU 占用与工具链状态，再运行 `cache-on`、`cache-on-hit` 和 `cache-off`。
 7. 写出第一台机器的可重算认证文件，并运行 `materialize_release.py --state candidate`。
 8. 把 `.data/release/...` 和 `.data/candidate/<version>/...` 原样打入一个 `tar.gz`，再上传 candidate handoff artifact。使用 tar 是为了保留顶层隐藏目录 `.data`；GitHub artifact 外层 ZIP 的目录归一化不会改变 tar 内部布局。
@@ -52,6 +52,8 @@ export QWEN36_POWER_SUPPLY_ATTESTED=1  # Confirm the second machine uses the NVI
 ```
 
 两次运行都必须得到 `REPRODUCED`。使用 candidate artifact 中的 `machine-1.json` 作为公开 schema，创建第二台机器的证据文件：给出不同的非敏感 `machine_id`，绑定同一 release、image digest、profile/Compose/workload SHA256，并引用两次运行的 `raw-results.json` 与 `environment.json`。第二台证据中的 `hardware_fingerprint_sha256` 应使用该机器环境报告里的实测值；两台机器可以有每台机器自己的硬件指纹，只要都满足同一组锁定约束，且至少一台与候选参考指纹一致。
+
+如果第二台机器已有文件与 release manifest 完全匹配，`reproduce.sh` 会校验并直接复用，不下载模型权重。
 
 同时复制环境报告中的 `device_identity_commitment_sha256`，并且只有在人工确认它是另一台独立物理 GB10 后，才设置 `independent_physical_machine_attested: true`。候选随机盐使承诺不能跨候选版本直接关联，原始 machine-id 不公开；不同承诺只能证明不同 Linux 机器身份，物理独立性仍是明确的人工信任门禁，不是 TPM 远程证明。不要复制第一台机器的原始结果或承诺；物化工具会拒绝相同设备身份、相同 raw-result hash 或缺少人工声明，并重算三项指标及完整 HostReport（`strict_ok`、空 `issues`、Linux/ARM64、精确 GB10 型号、driver、CUDA、固件、Docker 架构、统一内存、温度/热降频、供电声明、磁盘和由实测字段重算的硬件指纹）。
 
