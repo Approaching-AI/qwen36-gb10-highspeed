@@ -51,13 +51,19 @@ RUN set -eu; \
       "${security_dir}/libssl3t64.deb" \
       "${security_dir}/openssl.deb"; \
     rm -rf "${security_dir}"
-RUN python3 -m pip install \
-      --disable-pip-version-check \
-      --no-cache-dir \
-      --no-deps \
-      --require-hashes \
-      --requirement /opt/qwen36/source/security-requirements.txt \
-    && python3 -m pip uninstall --yes cache-dit diffusers moviepy
+RUN set -eu; \
+    attempt=1; \
+    until python3 -m pip install \
+        --disable-pip-version-check \
+        --no-cache-dir \
+        --no-deps \
+        --require-hashes \
+        --requirement /opt/qwen36/source/security-requirements.txt; do \
+      if [ "$attempt" -ge 3 ]; then exit 1; fi; \
+      attempt=$((attempt + 1)); \
+      sleep 2; \
+    done; \
+    python3 -m pip uninstall --yes cache-dit diffusers moviepy
 RUN python3 /opt/qwen36/source/relink_ffmpeg.py
 RUN mkdir -p \
       /opt/qwen36/patches \
