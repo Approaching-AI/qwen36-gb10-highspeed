@@ -152,9 +152,14 @@ def test_candidate_reuses_the_native_docker_builder() -> None:
     assert setup["with"] == {"driver": "docker"}
 
 
-def test_candidate_scopes_model_source_proxy_to_the_download_step() -> None:
+def test_candidate_scopes_proxy_to_build_and_model_download_steps() -> None:
     workflow = load_workflow("candidate.yml")
     candidate = workflow["jobs"]["candidate"]
+    image_build = next(
+        step
+        for step in candidate["steps"]
+        if step["name"] == "Build and push ARM64 candidate image"
+    )
     source_proof = next(
         step
         for step in candidate["steps"]
@@ -164,6 +169,11 @@ def test_candidate_scopes_model_source_proxy_to_the_download_step() -> None:
     assert "HTTP_PROXY" not in candidate["env"]
     assert "HTTPS_PROXY" not in candidate["env"]
     assert "NO_PROXY" not in candidate["env"]
+    build_args = image_build["with"]["build-args"]
+    assert image_build["with"]["network"] == "host"
+    assert "HTTP_PROXY=${{ vars.QWEN36_DOWNLOAD_HTTP_PROXY }}" in build_args
+    assert "HTTPS_PROXY=${{ vars.QWEN36_DOWNLOAD_HTTPS_PROXY }}" in build_args
+    assert "NO_PROXY=${{ vars.QWEN36_DOWNLOAD_NO_PROXY }}" in build_args
     assert source_proof["env"]["HTTP_PROXY"] == (
         "${{ vars.QWEN36_DOWNLOAD_HTTP_PROXY }}"
     )
