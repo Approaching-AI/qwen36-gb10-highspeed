@@ -223,68 +223,22 @@ jobs:
             "$IMAGE_REF@$IMAGE_DIGEST" \
             /opt/qwen36/verify_image.py postinstall
 
-      - name: Verify canonical cache and both public sources
+      - name: Record local model manifests
         env:
-          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
           RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
-          HTTP_PROXY: ${{ vars.QWEN36_DOWNLOAD_HTTP_PROXY }}
-          HTTPS_PROXY: ${{ vars.QWEN36_DOWNLOAD_HTTPS_PROXY }}
-          NO_PROXY: ${{ vars.QWEN36_DOWNLOAD_NO_PROXY }}
         run: |
           set -euo pipefail
           mkdir -p "$RUN_ROOT/manifests"
           python tools/make_model_manifest.py "$MAIN_MODEL_DIR" \
             --model main \
             --directory Qwen3.6-35B-A3B \
-            --output "$RUN_ROOT/manifests/main-canonical.yaml"
+            --compare "validation/private-reference/20260714T134918Z-eb706d230c41/model-manifests/main.yaml" \
+            --output "$RUN_ROOT/manifests/main-local.yaml"
           python tools/make_model_manifest.py "$DRAFT_MODEL_DIR" \
             --model draft \
             --directory Qwen3.6-35B-A3B-DFlash \
-            --output "$RUN_ROOT/manifests/draft-canonical.yaml"
-
-          proof_root="$RUN_ROOT/source-proof"
-          download_source() {
-            local source="$1"
-            local model="$2"
-            local repo="$3"
-            local revision="$4"
-            python tools/make_model_manifest.py \
-              --model "$model" \
-              --download-source "$source" \
-              --repo "$repo" \
-              --revision "$revision" \
-              --manifest "$RUN_ROOT/manifests/$model-canonical.yaml" \
-              --destination "$proof_root/$source" \
-              --output "$RUN_ROOT/manifests/$model-$source.yaml"
-          }
-
-          download_source huggingface main Qwen/Qwen3.6-35B-A3B "$MAIN_HF_REVISION"
-          download_source huggingface draft z-lab/Qwen3.6-35B-A3B-DFlash "$DRAFT_HF_REVISION"
-          rm -rf "$proof_root/huggingface"
-
-          download_source modelscope main Qwen/Qwen3.6-35B-A3B "$MAIN_MS_REVISION"
-          download_source modelscope draft z-lab/Qwen3.6-35B-A3B-DFlash "$DRAFT_MS_REVISION"
-
-          export IMAGE_REF="$IMAGE_REF@$IMAGE_DIGEST"
-          export MAIN_MODEL_DIR="$proof_root/modelscope/Qwen3.6-35B-A3B"
-          export DRAFT_MODEL_DIR="$proof_root/modelscope/Qwen3.6-35B-A3B-DFlash"
-          export RUN_DIR="$RUN_ROOT/modelscope-load-proof"
-          project="qwen36-${GITHUB_RUN_ID}-modelscope-load-proof"
-          mkdir -p "$RUN_DIR"
-          cleanup_modelscope_proof() {
-            docker compose -p "$project" -f profiles/cache-on/compose.yaml down --remove-orphans || true
-            rm -rf "$proof_root/modelscope"
-          }
-          trap cleanup_modelscope_proof EXIT
-          docker compose -p "$project" -f profiles/cache-on/compose.yaml up -d
-          for attempt in $(seq 1 180); do
-            if curl -fsS http://127.0.0.1:30000/health >/dev/null; then break; fi
-            test "$attempt" -lt 180
-            sleep 5
-          done
-          python tools/verify_server_state.py cache-on
-          cleanup_modelscope_proof
-          trap - EXIT
+            --compare "validation/private-reference/20260714T134918Z-eb706d230c41/model-manifests/draft.yaml" \
+            --output "$RUN_ROOT/manifests/draft-local.yaml"
 
       - name: Refresh strict hardware fingerprint
         env:
@@ -571,6 +525,25 @@ jobs:
           cleanup
           trap - EXIT
 
+      - name: Reverify local model manifests
+        env:
+          RUN_ROOT: ${{ steps.release_meta.outputs.run_root }}
+        run: |
+          set -euo pipefail
+          python tools/make_model_manifest.py "$MAIN_MODEL_DIR" \
+            --model main \
+            --directory Qwen3.6-35B-A3B \
+            --compare "$RUN_ROOT/manifests/main-local.yaml" \
+            --output "$RUN_ROOT/manifests/main-after.yaml"
+          python tools/make_model_manifest.py "$DRAFT_MODEL_DIR" \
+            --model draft \
+            --directory Qwen3.6-35B-A3B-DFlash \
+            --compare "$RUN_ROOT/manifests/draft-local.yaml" \
+            --output "$RUN_ROOT/manifests/draft-after.yaml"
+          rm -- \
+            "$RUN_ROOT/manifests/main-after.yaml" \
+            "$RUN_ROOT/manifests/draft-after.yaml"
+
       - name: Record first-machine certification
         env:
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
@@ -708,10 +681,7 @@ jobs:
               "models": {
                   "main": {
                       "directory": "Qwen3.6-35B-A3B",
-                      "manifests": {
-                          source: f"{relative}/manifests/main-{source}.yaml"
-                          for source in ("canonical", "huggingface", "modelscope")
-                      },
+                      "manifest": f"{relative}/manifests/main-local.yaml",
                       "sources": {
                           "huggingface": {
                               "repo": "Qwen/Qwen3.6-35B-A3B",
@@ -725,10 +695,7 @@ jobs:
                   },
                   "draft": {
                       "directory": "Qwen3.6-35B-A3B-DFlash",
-                      "manifests": {
-                          source: f"{relative}/manifests/draft-{source}.yaml"
-                          for source in ("canonical", "huggingface", "modelscope")
-                      },
+                      "manifest": f"{relative}/manifests/draft-local.yaml",
                       "sources": {
                           "huggingface": {
                               "repo": "z-lab/Qwen3.6-35B-A3B-DFlash",
@@ -808,7 +775,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Clean candidate runtime and temporary proof data
+      - name: Clean candidate runtime and temporary data
         if: ${{ always() }}
         env:
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}

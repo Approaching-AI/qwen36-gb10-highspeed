@@ -521,6 +521,28 @@ def _verify_models(
         raise FinalReleaseVerificationError("models must contain main and draft")
     for name in ("main", "draft"):
         model = _mapping(models[name], f"models.{name}")
+        if "manifest_path" in model or isinstance(model.get("manifest_sha256"), str):
+            artifact, relative = _artifact(
+                {
+                    "path": model.get("manifest_path"),
+                    "sha256": model.get("manifest_sha256"),
+                },
+                f"models.{name} local manifest",
+                evidence,
+                used,
+            )
+            document = _load_yaml(root / relative, f"models.{name} local manifest")
+            if (
+                document.get("schema_version") != 1
+                or document.get("model") != name
+                or document.get("directory") != model.get("directory")
+                or document.get("files") != model.get("files")
+                or artifact["sha256"] != model.get("manifest_sha256")
+            ):
+                raise FinalReleaseVerificationError(
+                    f"models.{name} local manifest differs from the lock"
+                )
+            continue
         paths = _mapping(model.get("manifest_paths"), f"models.{name}.manifest_paths")
         hashes = _mapping(
             model.get("manifest_sha256"),

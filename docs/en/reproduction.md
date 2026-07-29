@@ -4,7 +4,7 @@
 
 ## 1. Select a Certifiable Release
 
-Strict reproduction must run from a clean checkout of a formal tag. `STABLE_RELEASE` at the repository root identifies the default release. Its corresponding `releases/<version>/release-lock.yaml` must exist and lock the Git commit, dual-source revisions and per-file hashes for both models, image digest, Cosign identity, hardware fingerprint, workload, and reference results.
+Strict reproduction must run from a clean checkout of a formal tag. `STABLE_RELEASE` at the repository root identifies the default release. Its corresponding `releases/<version>/release-lock.yaml` must exist and lock the Git commit, fallback source revisions and the locally validated per-file hashes for both models, image digest, Cosign identity, hardware fingerprint, workload, and reference results.
 
 If a release has only `CANDIDATE` status or does not include a local release lock, it is not yet a public one-command reproduction release. See [Acceptance Outcomes](../../README.md#acceptance-outcomes) on the project home page for certification-level definitions.
 
@@ -54,7 +54,7 @@ Source modes:
 - `--source huggingface`: use only the locked Hugging Face revision.
 - `--source modelscope`: use only the locked ModelScope revision, which is useful on networks where Hugging Face is unreliable.
 
-Each file is written to a `.part` path in the same directory and resumes from the existing offset when the server supports HTTP Range. It is renamed atomically only after both its size and SHA256 match the release manifest. The two platforms may use different Git revisions, but every runtime-required file must be byte-identical.
+An existing file whose size and SHA256 match the release manifest is reused without network access. A missing or invalid file is written to a `.part` path in the same directory and resumes from the existing offset when the server supports HTTP Range. It is renamed atomically only after both its size and SHA256 match the release manifest. A source response that differs from the candidate-validated manifest is rejected.
 
 The runner then:
 

@@ -39,7 +39,7 @@
 - Hugging Face：<https://huggingface.co/Qwen/Qwen3.6-35B-A3B/tree/995ad96eacd98c81ed38be0c5b274b04031597b0>，revision `995ad96eacd98c81ed38be0c5b274b04031597b0`。
 - ModelScope：<https://modelscope.cn/models/Qwen/Qwen3.6-35B-A3B/files>，revision `a005c49d476ed5a283c9ec0d2a6b524723f4d925`。
 - 许可证据：Hugging Face 固定 revision 的 `LICENSE`，Apache License 2.0，SHA256 `50cbab8a892c5f2993b8c7351a99182507472def3b1374558308605d99b86b32`。
-- 等价性：正式 release manifest 对两个来源的全部 36 个运行必需文件逐路径、大小、SHA256 比较；主模型合计 71,926,788,304 bytes。
+- 完整性：正式 release manifest 记录候选推理所用固定版本模型的全部 36 个运行必需文件路径、大小和 SHA256；主模型合计 71,926,788,304 bytes。固定上游 revision 只作为下载位置，下载文件必须与该 manifest 匹配才会被接受。
 
 用户从上游自行下载，并负责接受和遵守模型条款。本项目不重新分发模型文件。
 
@@ -49,7 +49,7 @@
 - Hugging Face：<https://huggingface.co/z-lab/Qwen3.6-35B-A3B-DFlash/tree/42d3b34d588423cdae7ba8f53a8cf7789346a719>，revision `42d3b34d588423cdae7ba8f53a8cf7789346a719`。
 - ModelScope：<https://modelscope.cn/models/z-lab/Qwen3.6-35B-A3B-DFlash/files>，revision `7606824016476fcf1032f7c47f1e8f8882d71b27`。
 - 模型卡证据：Hugging Face 固定 revision 的 `README.md` front matter 声明 `license: mit`，SHA256 `d7356a01881d84e2986e8c127d4ffc85ca9a03504e9c170e73258a409e89796a`。
-- 等价性：正式 release manifest 对两个来源的 3 个运行必需文件逐路径、大小、SHA256 比较；DFlash 合计 948,009,853 bytes。
+- 完整性：正式 release manifest 记录候选推理所用固定版本模型的 3 个运行必需文件路径、大小和 SHA256；DFlash 合计 948,009,853 bytes。固定上游 revision 只作为下载位置，下载文件必须与该 manifest 匹配才会被接受。
 
 `LEGAL_REVIEW_REQUIRED`：上述两个固定树均未发现独立 `LICENSE` 文件。模型卡的许可证元数据不一定充分说明权重来源、授权主体和再分发义务。因此，在法律审查记录确认适用条款前，正式 `final` release 与任何 DFlash 权重再分发都必须被阻止。当前设计只允许用户从上游自行下载，不把 DFlash 权重放入 Git、镜像或 release asset；这不能替代用户自己的合规判断。
 

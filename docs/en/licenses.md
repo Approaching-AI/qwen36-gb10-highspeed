@@ -39,7 +39,7 @@ The modified file is a derivative of upstream MIT-licensed code. Redistributors 
 - Hugging Face: <https://huggingface.co/Qwen/Qwen3.6-35B-A3B/tree/995ad96eacd98c81ed38be0c5b274b04031597b0>, revision `995ad96eacd98c81ed38be0c5b274b04031597b0`.
 - ModelScope: <https://modelscope.cn/models/Qwen/Qwen3.6-35B-A3B/files>, revision `a005c49d476ed5a283c9ec0d2a6b524723f4d925`.
 - License evidence: `LICENSE` at the pinned Hugging Face revision, Apache License 2.0, SHA256 `50cbab8a892c5f2993b8c7351a99182507472def3b1374558308605d99b86b32`.
-- Equivalence: the formal release manifest compares path, size, and SHA256 for all 36 runtime-required files from both sources; the main model totals 71,926,788,304 bytes.
+- Integrity: the formal release manifest records path, size, and SHA256 for all 36 runtime-required files from the fixed-version model used in candidate inference; the main model totals 71,926,788,304 bytes. Pinned upstream revisions are download locations, and downloaded files are accepted only when they match this manifest.
 
 Users download from upstream and are responsible for accepting and complying with the model terms. This project does not redistribute model files.
 
@@ -49,7 +49,7 @@ Users download from upstream and are responsible for accepting and complying wit
 - Hugging Face: <https://huggingface.co/z-lab/Qwen3.6-35B-A3B-DFlash/tree/42d3b34d588423cdae7ba8f53a8cf7789346a719>, revision `42d3b34d588423cdae7ba8f53a8cf7789346a719`.
 - ModelScope: <https://modelscope.cn/models/z-lab/Qwen3.6-35B-A3B-DFlash/files>, revision `7606824016476fcf1032f7c47f1e8f8882d71b27`.
 - Model-card evidence: the `README.md` front matter at the pinned Hugging Face revision declares `license: mit`, SHA256 `d7356a01881d84e2986e8c127d4ffc85ca9a03504e9c170e73258a409e89796a`.
-- Equivalence: the formal release manifest compares path, size, and SHA256 for all 3 runtime-required files from both sources; DFlash totals 948,009,853 bytes.
+- Integrity: the formal release manifest records path, size, and SHA256 for all 3 runtime-required files from the fixed-version model used in candidate inference; DFlash totals 948,009,853 bytes. Pinned upstream revisions are download locations, and downloaded files are accepted only when they match this manifest.
 
 `LEGAL_REVIEW_REQUIRED`: neither pinned tree contains a standalone `LICENSE` file. Model-card license metadata may not adequately establish weight provenance, the authorizing party, or redistribution obligations. A formal `final` release and any redistribution of DFlash weights must therefore remain blocked until an auditable legal-review record confirms the applicable terms. The current design only lets users download directly from upstream and does not put DFlash weights in Git, an image, or a release asset. That design does not replace the user's own compliance assessment.
 

@@ -4,7 +4,7 @@
 
 本流程用于在公开发布前，从私有仓库的干净 `main` checkout 验证原优化 GB10 上的 `cache-on` 与 `cache-off` 配置。通过后状态为 `PRIVATE_REFERENCE_VALIDATED`。它只建立第一台参考机的候选基线，不等于公开正式版本，也不证明其他人已经能在同硬件上复现。
 
-在 DFlash 法律审核、Hugging Face 与 ModelScope 双源逐文件等价证明、镜像签名与供应链材料，以及第二台独立 GB10 验证全部完成前，`STABLE_RELEASE` 必须保持 `UNRELEASED`。
+在 DFlash 法律审核、本地模型逐文件清单校验、镜像签名与供应链材料，以及第二台独立 GB10 验证全部完成前，`STABLE_RELEASE` 必须保持 `UNRELEASED`。
 
 ## 1. 安全边界
 
@@ -17,7 +17,7 @@
 5. `cache-on` 先运行三轮 cold-cache 核心 workload，再运行三轮 cache-hit 补充 workload；`cache-off` 运行三轮 cold-cache 核心 workload。两套 profile 的每项 CV 都必须不高于 3%。
 6. 运行前人工确认使用 NVIDIA 随附的 240W 电源适配器，再设置供电声明。不要为了通过门禁而虚假设置。
 
-模型不会进入 Git、artifact 或镜像。已有模型只是私有参考机验证的输入；公开正式候选仍必须分别从 Hugging Face 和 ModelScope 的锁定 revision 完整下载并证明逐文件一致。这里不会把一次本地哈希结果冒充成双源证明。
+模型不会进入 Git、artifact 或镜像。公开正式候选会在推理前为已有的固定版本模型目录重新计算完整 manifest，并在 benchmark 后再次计算和比对。Hugging Face 与 ModelScope 的固定 revision 仍作为用户缺失文件的备用下载位置，但不会为了验证推理引擎而重复下载未变化的权重。
 
 ## 2. 运行两套配置
 
@@ -64,7 +64,7 @@ python tools/scan_public_tree.py --root validation/private-reference
 
 私有证据通过后仍需执行正式候选流程：
 
-1. 在受保护 runner 上分别从 Hugging Face 与 ModelScope 下载锁定模型，并证明两源字节一致。
+1. 在受保护 runner 上重新计算并锁定已有固定版本模型的完整 manifest，并证明推理 benchmark 前后文件未变化。
 2. 构建并按 registry digest 锁定镜像，生成 Cosign 签名、来源证明、SBOM 与漏洞报告。
 3. 完成 DFlash 下载和交付边界的法律审核。
 4. 在第二台独立、同规格 GB10 上从干净环境复现两套 profile，并通过不同设备身份承诺与人工声明完成双机门禁。

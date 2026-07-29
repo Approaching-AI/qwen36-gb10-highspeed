@@ -48,8 +48,9 @@ export QWEN36_POWER_SUPPLY_ATTESTED=1
 官方复现目标仅覆盖 Linux `ARM64` 上的 `NVIDIA GB10`，包括同规格的 DGX Spark。
 其他 GPU、驱动、内核、固件或供电条件可以兼容运行，但不能取得严格复现结论。
 
-模型权重不在镜像中，也不在 Git 仓库中。宿主机从固定 revision 下载主模型和
-DFlash 权重，逐文件校验后以只读目录挂载。将权重置于镜像外，能让运行时镜像独立
+模型权重不在镜像中，也不在 Git 仓库中。宿主机先按 release manifest 逐文件校验
+已有的主模型和 DFlash 权重，只从固定 revision 下载缺失或校验失败的文件，然后以
+只读目录挂载。将权重置于镜像外，能让运行时镜像独立
 审计、升级和签名，也避免重复分发约 68 GiB 的权重。
 
 锁定的运行必需模型文件合计 `72,874,798,157` bytes（约 67.87 GiB）：
@@ -88,8 +89,9 @@ daemon。严格测试前应停止其他 GPU workload，使用 NVIDIA 随附的 2
 ./reproduce.sh cache-on --source modelscope --verify
 ```
 
-首次执行会创建本地 Python 虚拟环境、下载并校验模型、验证镜像签名、按 digest 拉取
-镜像、启动服务并运行三轮 benchmark。完整流程见[完整复现指南](docs/zh-CN/reproduction.md)，
+首次执行会创建本地 Python 虚拟环境，校验并复用匹配的本地模型（仅下载缺失或无效
+文件），验证镜像签名、按 digest 拉取镜像、启动服务并运行三轮 benchmark。完整流程
+见[完整复现指南](docs/zh-CN/reproduction.md)，
 主机检查与镜像验证失败见[故障排查](docs/zh-CN/troubleshooting.md)。
 
 ### Profile 差异

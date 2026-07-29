@@ -236,36 +236,65 @@ def _models(
     for name in ("main", "draft"):
         raw = _mapping(raw_models[name], f"models.{name}")
         directory = str(raw.get("directory", ""))
-        manifests = _mapping(raw.get("manifests"), f"models.{name}.manifests")
-        if set(manifests) != {"canonical", "huggingface", "modelscope"}:
+        has_local_manifest = raw.get("manifest") is not None
+        has_legacy_manifests = raw.get("manifests") is not None
+        if has_local_manifest == has_legacy_manifests:
             raise MaterializationError(
-                f"models.{name}.manifests must contain canonical and both public sources"
+                f"models.{name} must contain exactly one of manifest or manifests"
             )
         loaded: dict[str, dict[str, Any]] = {}
         manifest_hashes: dict[str, str] = {}
         manifest_paths: dict[str, str] = {}
-        for source in ("canonical", "huggingface", "modelscope"):
+        if has_local_manifest:
             relative, path = _repository_path(
                 root,
-                manifests[source],
-                f"models.{name}.manifests.{source}",
+                raw["manifest"],
+                f"models.{name}.manifest",
             )
             try:
-                loaded[source] = load_manifest(path)
+                local_manifest = load_manifest(path)
             except ManifestError as error:
                 raise MaterializationError(str(error)) from error
-            if loaded[source]["model"] != name:
-                raise MaterializationError(f"{source} manifest has wrong model: {name}")
-            if loaded[source]["directory"] != directory:
-                raise MaterializationError(f"{source} manifest has wrong directory: {name}")
-            manifest_hashes[source] = _sha256_file(path)
-            manifest_paths[source] = relative
+            if local_manifest["model"] != name:
+                raise MaterializationError(f"local manifest has wrong model: {name}")
+            if local_manifest["directory"] != directory:
+                raise MaterializationError(f"local manifest has wrong directory: {name}")
+            loaded["local"] = local_manifest
             checksum_paths.append(relative)
-        try:
-            compare_manifests(loaded["canonical"], loaded["huggingface"])
-            compare_manifests(loaded["canonical"], loaded["modelscope"])
-        except ManifestError as error:
-            raise MaterializationError(str(error)) from error
+            manifest_hashes["local"] = _sha256_file(path)
+            manifest_paths["local"] = relative
+        else:
+            manifests = _mapping(raw.get("manifests"), f"models.{name}.manifests")
+            if set(manifests) != {"canonical", "huggingface", "modelscope"}:
+                raise MaterializationError(
+                    f"models.{name}.manifests must contain canonical and both public sources"
+                )
+            for source in ("canonical", "huggingface", "modelscope"):
+                relative, path = _repository_path(
+                    root,
+                    manifests[source],
+                    f"models.{name}.manifests.{source}",
+                )
+                try:
+                    loaded[source] = load_manifest(path)
+                except ManifestError as error:
+                    raise MaterializationError(str(error)) from error
+                if loaded[source]["model"] != name:
+                    raise MaterializationError(
+                        f"{source} manifest has wrong model: {name}"
+                    )
+                if loaded[source]["directory"] != directory:
+                    raise MaterializationError(
+                        f"{source} manifest has wrong directory: {name}"
+                    )
+                manifest_hashes[source] = _sha256_file(path)
+                manifest_paths[source] = relative
+                checksum_paths.append(relative)
+            try:
+                compare_manifests(loaded["canonical"], loaded["huggingface"])
+                compare_manifests(loaded["canonical"], loaded["modelscope"])
+            except ManifestError as error:
+                raise MaterializationError(str(error)) from error
 
         raw_sources = _mapping(raw.get("sources"), f"models.{name}.sources")
         if set(raw_sources) != {"huggingface", "modelscope"}:
@@ -280,12 +309,22 @@ def _models(
                     f"models.{name}.{source} requires a repository and 40-character revision"
                 )
             sources[source] = {"repo": repo, "revision": revision}
+        canonical = loaded["local"] if has_local_manifest else loaded["canonical"]
         locked[name] = {
             "directory": directory,
             "sources": sources,
-            "files": loaded["canonical"]["files"],
-            "manifest_sha256": manifest_hashes,
-            "manifest_paths": manifest_paths,
+            "files": canonical["files"],
+            **(
+                {
+                    "manifest_sha256": manifest_hashes["local"],
+                    "manifest_path": manifest_paths["local"],
+                }
+                if has_local_manifest
+                else {
+                    "manifest_sha256": manifest_hashes,
+                    "manifest_paths": manifest_paths,
+                }
+            ),
         }
     return locked, checksum_paths
 
@@ -1284,10 +1323,15 @@ def materialize_release(
     if legal_review is not None:
         legal_review["path"] = evidence_destinations[legal_review["path"]]
     for model in models.values():
-        model["manifest_paths"] = {
-            source: evidence_destinations[path]
-            for source, path in model["manifest_paths"].items()
-        }
+        if "manifest_path" in model:
+            model["manifest_path"] = evidence_destinations[
+                model["manifest_path"]
+            ]
+        else:
+            model["manifest_paths"] = {
+                source: evidence_destinations[path]
+                for source, path in model["manifest_paths"].items()
+            }
     for profile in profiles.values():
         profile["raw_results"] = evidence_destinations[
             profile["raw_results"]
