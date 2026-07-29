@@ -12,7 +12,7 @@ The formal ±5% baseline is bound by default to the signed ARM64 image digest in
 - Vendored `distro 1.9.0` wheel for offline installation.
 - Complete file hashes: [source-manifest.txt](../../container/source-manifest.txt).
 
-Build content is defined by [container/Dockerfile](../../container/Dockerfile). SGLang changes are recorded in [sglang-overlay.patch](../../container/patches/sglang-overlay.patch), and Triton changes in [triton-matmul-ogs.patch](../../container/patches/triton-matmul-ogs.patch). The Dockerfile runs in-image checks before and after applying the overlay. Build-stage pip installation uses the vendored wheel with `--no-index`.
+Build content is defined by [container/Dockerfile](../../container/Dockerfile). SGLang changes are recorded in [sglang-overlay.patch](../../container/patches/sglang-overlay.patch), and Triton changes in [triton-matmul-ogs.patch](../../container/patches/triton-matmul-ogs.patch). The Dockerfile runs in-image checks before and after applying the overlay. Security updates are fetched from PyPI and exact Ubuntu package URLs; package versions and SHA-256 values are locked, and the build fails if downloaded content does not match.
 
 ## Example
 
@@ -23,7 +23,6 @@ SOURCE_COMMIT="$(git rev-parse HEAD)"
 docker buildx build \
   --platform linux/arm64 \
   --no-cache \
-  --network=none \
   --load \
   --build-arg SOURCE_REPOSITORY="$PUBLIC_REPOSITORY_URL" \
   --build-arg SOURCE_COMMIT="$SOURCE_COMMIT" \
@@ -35,7 +34,7 @@ docker run --rm --entrypoint python3 qwen36-gb10:local-source-build \
   /opt/qwen36/verify_image.py postinstall
 ```
 
-Docker must be able to obtain the base image by its pinned digest before the build starts. `--network=none` constrains Dockerfile build steps; it does not put the main-model or DFlash weights into the image.
+Docker must be able to obtain the base image by its pinned digest and reach PyPI plus the exact `ports.ubuntu.com` package URLs during the build. Network availability is not guaranteed by this repository, but downloaded security-update content is accepted only when it matches the committed version and SHA-256 locks. The build does not put the main-model or DFlash weights into the image.
 
 Record the local image content digest, builder version, Git commit, base-image digest, and self-check output. If the image exists only under a local tag, use `docker image inspect` to record its image ID. A formal release must push it and refer to its registry digest.
 

@@ -18,6 +18,8 @@ RUN test "${BASE_IMAGE#*@sha256:}" != "${BASE_IMAGE}" \
 
 COPY source-manifest.txt /opt/qwen36/source-manifest.txt
 COPY verify_image.py /opt/qwen36/verify_image.py
+COPY relink_ffmpeg.py /opt/qwen36/source/relink_ffmpeg.py
+COPY security-requirements.txt /opt/qwen36/source/security-requirements.txt
 COPY licenses/ /opt/qwen36/source/licenses/
 COPY licenses/ /opt/qwen36/licenses/
 COPY patches/ /opt/qwen36/source/patches/
@@ -33,6 +35,30 @@ RUN python3 -m pip install \
       --no-deps \
       --no-index \
       /opt/qwen36/source/vendor/distro-1.9.0-py3-none-any.whl
+RUN set -eu; \
+    security_dir="$(mktemp -d)"; \
+    curl -fsSLo "${security_dir}/libssl3t64.deb" \
+      "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/libssl3t64_3.0.13-0ubuntu3.11_arm64.deb"; \
+    curl -fsSLo "${security_dir}/openssl.deb" \
+      "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/openssl_3.0.13-0ubuntu3.11_arm64.deb"; \
+    printf '%s  %s\n' \
+      "0cb6e139be61990a5fd8a8c17a428a8035c5870b11e359c93a088c22fc637a49" \
+      "${security_dir}/libssl3t64.deb" \
+      "98961f09af294bdfb96a8a9418d48cba89efc9d2a7460975904484106071ae79" \
+      "${security_dir}/openssl.deb" \
+      | sha256sum --check --strict; \
+    dpkg --install \
+      "${security_dir}/libssl3t64.deb" \
+      "${security_dir}/openssl.deb"; \
+    rm -rf "${security_dir}"
+RUN python3 -m pip install \
+      --disable-pip-version-check \
+      --no-cache-dir \
+      --no-deps \
+      --require-hashes \
+      --requirement /opt/qwen36/source/security-requirements.txt \
+    && python3 -m pip uninstall --yes cache-dit diffusers moviepy
+RUN python3 /opt/qwen36/source/relink_ffmpeg.py
 RUN mkdir -p \
       /opt/qwen36/patches \
       /opt/qwen36/moe-config \
