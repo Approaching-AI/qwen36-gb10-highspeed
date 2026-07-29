@@ -125,6 +125,7 @@ jobs:
           platforms: linux/arm64
           push: true
           no-cache: true
+          network: host
           tags: |
             ${{ env.IMAGE_REF }}:candidate-${{ github.run_id }}
             ${{ env.IMAGE_REF }}:sha-${{ github.sha }}
@@ -134,6 +135,9 @@ jobs:
             SOURCE_COMMIT=${{ github.sha }}
             SGLANG_COMMIT=${{ env.SGLANG_COMMIT }}
             RELEASE_VERSION=${{ env.RELEASE_VERSION }}
+            HTTP_PROXY=${{ vars.QWEN36_DOWNLOAD_HTTP_PROXY }}
+            HTTPS_PROXY=${{ vars.QWEN36_DOWNLOAD_HTTPS_PROXY }}
+            NO_PROXY=${{ vars.QWEN36_DOWNLOAD_NO_PROXY }}
           provenance: false
           sbom: false
 
