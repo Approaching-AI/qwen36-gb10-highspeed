@@ -37,6 +37,7 @@ FORBIDDEN_GENERATED_PARTS = {
 }
 EXCLUDED_PREFIXES = ("docs/superpowers/",)
 
+
 def _git_candidates(root: Path) -> list[Path] | None:
     try:
         result = subprocess.run(

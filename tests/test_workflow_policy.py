@@ -102,6 +102,41 @@ def test_candidate_uses_a_lowercase_oci_repository_name() -> None:
     )
 
 
+def test_container_applies_hash_pinned_security_upgrades() -> None:
+    dockerfile = Path("container/Dockerfile").read_text(encoding="utf-8")
+    requirements = Path("container/security-requirements.txt").read_text(
+        encoding="utf-8"
+    )
+
+    for requirement in (
+        "pillow==12.3.0",
+        "python-multipart==0.0.32",
+        "starlette==1.3.1",
+        "pyasn1==0.6.4",
+        "opencv-python-headless==5.0.0.93",
+        "av==18.0.0",
+        "decord2==3.4.0",
+    ):
+        assert requirement in requirements
+    assert requirements.count("--hash=sha256:") == 7
+    assert "COPY security-requirements.txt" in dockerfile
+    assert "--require-hashes" in dockerfile
+    assert "--no-deps" in dockerfile
+    assert "--find-links /opt/qwen36/source/vendor/security" not in dockerfile
+    assert "dpkg --install" in dockerfile
+    assert (
+        "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/"
+        "openssl_3.0.13-0ubuntu3.11_arm64.deb"
+    ) in dockerfile
+    assert (
+        "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/"
+        "libssl3t64_3.0.13-0ubuntu3.11_arm64.deb"
+    ) in dockerfile
+    assert "sha256sum --check --strict" in dockerfile
+    assert "pip uninstall --yes cache-dit diffusers moviepy" in dockerfile
+    assert "python3 /opt/qwen36/source/relink_ffmpeg.py" in dockerfile
+
+
 def test_candidate_reuses_the_native_docker_builder() -> None:
     workflow = load_workflow("candidate.yml")
     candidate = workflow["jobs"]["candidate"]

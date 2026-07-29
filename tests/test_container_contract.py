@@ -1,6 +1,7 @@
 import json
 from hashlib import sha256
 from pathlib import Path
+import re
 
 import pytest
 import yaml
@@ -37,10 +38,47 @@ def test_dockerfile_uses_digest_supplied_base_and_never_downloads_models() -> No
     assert "huggingface" not in dockerfile.lower()
     assert "modelscope" not in dockerfile.lower()
     assert "git clone" not in dockerfile.lower()
-    assert "--no-index" in dockerfile
-    assert "https://" not in dockerfile
+    assert "apt-get" not in dockerfile
+    assert set(re.findall(r"https://[^\"']+", dockerfile)) == {
+        (
+            "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/"
+            "libssl3t64_3.0.13-0ubuntu3.11_arm64.deb"
+        ),
+        (
+            "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/"
+            "openssl_3.0.13-0ubuntu3.11_arm64.deb"
+        ),
+    }
     assert "/" + "home/" not in combined
     assert "/" + "Users/" not in combined
+
+
+def test_security_downloads_are_hash_locked_without_vendored_binaries() -> None:
+    dockerfile = Path("container/Dockerfile").read_text(encoding="utf-8")
+    requirements = Path("container/security-requirements.txt").read_text()
+    expected_deb_hashes = {
+        "0cb6e139be61990a5fd8a8c17a428a8035c5870b11e359c93a088c22fc637a49",
+        "98961f09af294bdfb96a8a9418d48cba89efc9d2a7460975904484106071ae79",
+    }
+    expected_wheel_hashes = {
+        "4d683b7747a0ba9222b8a5f81e41db5f796e7f64473454ec4fe2548e083c2fa0",
+        "f4ca81aa56aea80ecaaf1a285d8db9ea8aeda14cc929218255ad3419ea8a4a0e",
+        "840bd717c21e5c11cadadc022a823315ea417f961213d06b4df010e019eb16f4",
+        "d9c7f76c0673154f044e9d78c8655fb4213f6ca31a836df48b40fe5d187717b9",
+        "deda9277cfd454080ec40b207fb6df82206a3a2688735233cdcd8d3d565f088b",
+        "ff6d3f776f16878c894e52e107296ffc890e913c611b1a4ec6c44e2821fe2e23",
+        "c7372aae11c3c3f26a42df7bd626cec2f47d03483d261d369516a615a53714c6",
+    }
+
+    assert not Path("container/vendor/security").exists()
+    assert "vendor/security" not in dockerfile
+    assert "sha256sum --check --strict" in dockerfile
+    assert expected_deb_hashes <= set(re.findall(r"\b[0-9a-f]{64}\b", dockerfile))
+    assert {
+        line.split("sha256:", 1)[1]
+        for line in requirements.splitlines()
+        if "--hash=sha256:" in line
+    } == expected_wheel_hashes
 
 
 def test_compose_profiles_mount_only_models_read_only_and_results_writable() -> None:

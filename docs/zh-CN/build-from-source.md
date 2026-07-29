@@ -12,7 +12,7 @@
 - 无网络安装的 `distro 1.9.0` wheel。
 - 完整文件哈希：[source-manifest.txt](../../container/source-manifest.txt)。
 
-构建内容位于 [container/Dockerfile](../../container/Dockerfile)，SGLang 差异在 [sglang-overlay.patch](../../container/patches/sglang-overlay.patch)，Triton 差异在 [triton-matmul-ogs.patch](../../container/patches/triton-matmul-ogs.patch)。Dockerfile 会在覆盖前后执行镜像内自检；构建阶段的 pip 安装使用 vendored wheel 和 `--no-index`。
+构建内容位于 [container/Dockerfile](../../container/Dockerfile)，SGLang 差异在 [sglang-overlay.patch](../../container/patches/sglang-overlay.patch)，Triton 差异在 [triton-matmul-ogs.patch](../../container/patches/triton-matmul-ogs.patch)。Dockerfile 会在覆盖前后执行镜像内自检；安全更新从 PyPI 和 Ubuntu 官方精确软件包地址获取，版本与 SHA-256 均已锁定，下载内容不匹配时构建会直接失败。
 
 ## 示例
 
@@ -23,7 +23,6 @@ SOURCE_COMMIT="$(git rev-parse HEAD)"
 docker buildx build \
   --platform linux/arm64 \
   --no-cache \
-  --network=none \
   --load \
   --build-arg SOURCE_REPOSITORY="$PUBLIC_REPOSITORY_URL" \
   --build-arg SOURCE_COMMIT="$SOURCE_COMMIT" \
@@ -35,7 +34,7 @@ docker run --rm --entrypoint python3 qwen36-gb10:local-source-build \
   /opt/qwen36/verify_image.py postinstall
 ```
 
-构建前需先让 Docker 能按固定 digest取得基础镜像。`--network=none` 约束 Dockerfile 内的构建步骤，不会把主模型或 DFlash 权重放进镜像。
+构建时 Docker 需要能按固定 digest 获取基础镜像，并访问 PyPI 与 `ports.ubuntu.com` 的精确软件包地址。本仓库不保证网络可用性，但只接受与已提交版本和 SHA-256 锁一致的安全更新内容。构建不会把主模型或 DFlash 权重放进镜像。
 
 记录本地镜像的 content digest、构建器版本、Git commit、基础镜像 digest 和自检输出。如果镜像只存在本地 tag，可先用 `docker image inspect` 记录 image ID；正式发布必须推送后按 registry digest 引用。
 
