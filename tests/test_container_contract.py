@@ -79,6 +79,9 @@ def test_security_downloads_are_hash_locked_without_vendored_binaries() -> None:
         for line in requirements.splitlines()
         if "--hash=sha256:" in line
     } == expected_wheel_hashes
+    assert "attempt=1;" in dockerfile
+    assert 'if [ "$attempt" -ge 3 ]; then exit 1; fi;' in dockerfile
+    assert "attempt=$((attempt + 1));" in dockerfile
 
 
 def test_compose_profiles_mount_only_models_read_only_and_results_writable() -> None:
