@@ -2,14 +2,21 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
 
-from qwen36_repro.public_evidence import PUBLIC_TEXT_CHECKS
+from qwen36_repro.public_evidence import (
+    PUBLIC_TEXT_CHECKS,
+    PublicEvidenceError,
+    assert_public_spdx_document,
+    assert_public_vulnerability_document,
+)
 
 
 MAX_PUBLIC_FILE_BYTES = 10 * 1024 * 1024
+MAX_RELEASE_EVIDENCE_BYTES = 64 * 1024 * 1024
 MODEL_SUFFIXES = {
     ".bin",
     ".ckpt",
@@ -80,6 +87,20 @@ def _candidate_paths(root: Path) -> list[Path]:
     return candidates if candidates is not None else _walk_candidates(root)
 
 
+def _is_large_release_evidence(relative: str) -> bool:
+    parts = Path(relative).parts
+    return (
+        len(parts) == 4
+        and parts[0] == "releases"
+        and parts[2] == "evidence"
+        and parts[3]
+        in {
+            "sbom.spdx.json",
+            "vulnerability-report.json",
+        }
+    )
+
+
 def find_violations(
     root: Path,
     *,
@@ -122,9 +143,14 @@ def find_violations(
         if not path.is_file():
             continue
         size = path.stat().st_size
-        if size > MAX_PUBLIC_FILE_BYTES:
+        size_limit = (
+            MAX_RELEASE_EVIDENCE_BYTES
+            if _is_large_release_evidence(relative)
+            else MAX_PUBLIC_FILE_BYTES
+        )
+        if size > size_limit:
             violations.append(
-                f"{relative}: file exceeds {MAX_PUBLIC_FILE_BYTES} bytes"
+                f"{relative}: file exceeds {size_limit} bytes"
             )
             continue
         if path.suffix.lower() in MODEL_SUFFIXES:
@@ -134,16 +160,27 @@ def find_violations(
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
-        for pattern, label in PUBLIC_TEXT_CHECKS:
-            if pattern.search(text):
-                scanner_label = (
-                    "shell password assignment"
-                    if label == "password assignment"
-                    else label
-                )
-                violations.append(
-                    f"{relative}: {scanner_label} detected"
-                )
+        structured_check = None
+        if path.name == "sbom.spdx.json":
+            structured_check = assert_public_spdx_document
+        elif path.name == "vulnerability-report.json":
+            structured_check = assert_public_vulnerability_document
+        if structured_check is not None:
+            try:
+                structured_check(json.loads(text), relative)
+            except (json.JSONDecodeError, PublicEvidenceError) as error:
+                violations.append(f"{relative}: {error}")
+        else:
+            for pattern, label in PUBLIC_TEXT_CHECKS:
+                if pattern.search(text):
+                    scanner_label = (
+                        "shell password assignment"
+                        if label == "password assignment"
+                        else label
+                    )
+                    violations.append(
+                        f"{relative}: {scanner_label} detected"
+                    )
         for value in forbidden_values:
             if value and value in text:
                 violations.append(f"{relative}: forbidden private value detected")

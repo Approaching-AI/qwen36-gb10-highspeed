@@ -1266,6 +1266,225 @@ def test_materialization_rejects_missing_or_malformed_supply_chain(
         tool.materialize_release(request, root, root / ".data/malformed-sbom")
 
 
+def test_materialization_accepts_public_package_versions_that_look_like_ips(
+    tmp_path: Path,
+) -> None:
+    tool = load_tool("materialize_release")
+    root, request = make_request(tmp_path)
+    data = yaml.safe_load(request.read_text(encoding="utf-8"))
+    sbom_path = root / data["supply_chain"]["sbom"]
+    sbom = json.loads(sbom_path.read_text(encoding="utf-8"))
+    curand_version = "10" + ".4.0.35"
+    passwd_name = "base-" + "passwd"
+    sbom["packages"] = [
+        {
+            "name": "nvidia-curand",
+            "versionInfo": curand_version,
+            "sourceInfo": (
+                "installed package manifest: "
+                f"nvidia_curand-{curand_version}.dist-info/METADATA"
+            ),
+            "externalRefs": [
+                {
+                    "referenceType": "purl",
+                    "referenceLocator": (
+                        f"pkg:pypi/nvidia-curand@{curand_version}"
+                    ),
+                }
+            ],
+        },
+        {
+            "name": passwd_name,
+            "versionInfo": "3.6.3build1",
+            "externalRefs": [
+                {
+                    "referenceType": "cpe23Type",
+                    "referenceLocator": (
+                        f"cpe:2.3:a:{passwd_name}:{passwd_name}:"
+                        f"3.6.3build1:*:*:*:*:*:*:*"
+                    ),
+                }
+            ],
+        }
+    ]
+    sbom["files"] = [
+        {
+            "fileName": (
+                "usr/local/lib/python3.12/dist-packages/"
+                f"nvidia_curand-{curand_version}.dist-info/METADATA"
+            )
+        }
+    ]
+    sbom_path.write_text(json.dumps(sbom) + "\n", encoding="utf-8")
+    vulnerability_path = root / data["supply_chain"]["vulnerability_report"]
+    vulnerability = json.loads(
+        vulnerability_path.read_text(encoding="utf-8")
+    )
+    vulnerability["ignoredMatches"] = [
+        {
+            "relatedVulnerabilities": [
+                {
+                    "description": (
+                        "Public upstream advisory example uses "
+                        + "192"
+                        + ".168.2.1 and /"
+                        + "home/tester/reproducer."
+                    )
+                }
+            ]
+        }
+    ]
+    vulnerability_path.write_text(
+        json.dumps(vulnerability) + "\n",
+        encoding="utf-8",
+    )
+
+    tool.materialize_release(request, root, root / ".data/version-like-ip")
+
+
+def test_materialization_still_rejects_private_ip_in_sbom_free_text(
+    tmp_path: Path,
+) -> None:
+    tool = load_tool("materialize_release")
+    root, request = make_request(tmp_path)
+    data = yaml.safe_load(request.read_text(encoding="utf-8"))
+    sbom_path = root / data["supply_chain"]["sbom"]
+    sbom = json.loads(sbom_path.read_text(encoding="utf-8"))
+    sbom["documentComment"] = "built on internal host " + "10" + ".20.30.40"
+    sbom_path.write_text(json.dumps(sbom) + "\n", encoding="utf-8")
+
+    with pytest.raises(tool.MaterializationError, match="private IPv4"):
+        tool.materialize_release(request, root, root / ".data/private-sbom")
+
+
+def test_materialization_rejects_private_repository_matching_package_version(
+    tmp_path: Path,
+) -> None:
+    tool = load_tool("materialize_release")
+    root, request = make_request(tmp_path)
+    data = yaml.safe_load(request.read_text(encoding="utf-8"))
+    sbom_path = root / data["supply_chain"]["sbom"]
+    sbom = json.loads(sbom_path.read_text(encoding="utf-8"))
+    curand_version = "10" + ".4.0.35"
+    sbom["packages"] = [
+        {
+            "name": "nvidia-curand",
+            "versionInfo": curand_version,
+            "externalRefs": [
+                {
+                    "referenceType": "purl",
+                    "referenceLocator": (
+                        f"pkg:pypi/nvidia-curand@{curand_version}"
+                        f"?repository_url=http://{curand_version}/simple"
+                    ),
+                }
+            ],
+        }
+    ]
+    sbom_path.write_text(json.dumps(sbom) + "\n", encoding="utf-8")
+
+    with pytest.raises(tool.MaterializationError, match="private IPv4"):
+        tool.materialize_release(request, root, root / ".data/private-repo")
+
+
+@pytest.mark.parametrize(
+    "locator",
+    [
+        "pkg:pypi/" + "password" + "=actualsecret",
+        "cpe:2.3:a:vendor:" + "password" + "=actualsecret:1:*:*:*:*:*:*:*",
+    ],
+)
+def test_materialization_rejects_password_assignment_in_package_locator(
+    tmp_path: Path,
+    locator: str,
+) -> None:
+    tool = load_tool("materialize_release")
+    root, request = make_request(tmp_path)
+    data = yaml.safe_load(request.read_text(encoding="utf-8"))
+    sbom_path = root / data["supply_chain"]["sbom"]
+    sbom = json.loads(sbom_path.read_text(encoding="utf-8"))
+    sbom["packages"] = [
+        {
+            "name": "example",
+            "versionInfo": "1.0",
+            "externalRefs": [
+                {
+                    "referenceType": "purl",
+                    "referenceLocator": locator,
+                }
+            ],
+        }
+    ]
+    sbom_path.write_text(json.dumps(sbom) + "\n", encoding="utf-8")
+
+    with pytest.raises(tool.MaterializationError, match="password assignment"):
+        tool.materialize_release(request, root, root / ".data/password-locator")
+
+
+def test_materialization_rejects_private_ip_in_non_advisory_description(
+    tmp_path: Path,
+) -> None:
+    tool = load_tool("materialize_release")
+    root, request = make_request(tmp_path)
+    data = yaml.safe_load(request.read_text(encoding="utf-8"))
+    vulnerability_path = root / data["supply_chain"]["vulnerability_report"]
+    vulnerability = json.loads(
+        vulnerability_path.read_text(encoding="utf-8")
+    )
+    vulnerability["metadata"] = {
+        "relatedVulnerabilities": [
+            {
+                "description": (
+                    "copied from internal host " + "172" + ".16.20.30"
+                )
+            }
+        ]
+    }
+    vulnerability_path.write_text(
+        json.dumps(vulnerability) + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(tool.MaterializationError, match="private IPv4"):
+        tool.materialize_release(
+            request,
+            root,
+            root / ".data/non-advisory-description",
+        )
+
+
+def test_materialization_rejects_access_token_in_advisory_description(
+    tmp_path: Path,
+) -> None:
+    tool = load_tool("materialize_release")
+    root, request = make_request(tmp_path)
+    data = yaml.safe_load(request.read_text(encoding="utf-8"))
+    vulnerability_path = root / data["supply_chain"]["vulnerability_report"]
+    vulnerability = json.loads(
+        vulnerability_path.read_text(encoding="utf-8")
+    )
+    vulnerability["ignoredMatches"] = [
+        {
+            "relatedVulnerabilities": [
+                {
+                    "description": (
+                        "leaked token: "
+                        + "ghp"
+                        + "_012345678901234567890123456789"
+                    )
+                }
+            ]
+        }
+    ]
+    vulnerability_path.write_text(
+        json.dumps(vulnerability) + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(tool.MaterializationError, match="access token"):
+        tool.materialize_release(request, root, root / ".data/token-advisory")
+
+
 def test_materialization_requires_cache_hit_result_evidence(
     tmp_path: Path,
 ) -> None:

@@ -42,6 +42,7 @@ jobs:
       POWER_SUPPLY_ATTESTED: ${{ inputs.power_supply_attested }}
       INDEPENDENT_PHYSICAL_MACHINE_ATTESTED: ${{ inputs.independent_physical_machine_attested }}
       IMAGE_REF: ghcr.io/approaching-ai/qwen36-gb10
+      GRYPE_DB_CACHE_DIR: /tmp/qwen36-grype-db
       PINNED_BASE_IMAGE: docker.io/lmsysorg/sglang@sha256:f9860e7a07845585ccf082ec97bba712086bf10ef9ddaa317085a4a0316a4b8e
       SGLANG_COMMIT: 5a15cde858ea09b77116212a39356f2fc51b8584
       MAIN_HF_REVISION: 995ad96eacd98c81ed38be0c5b274b04031597b0
