@@ -100,6 +100,9 @@ def test_candidate_uses_a_lowercase_oci_repository_name() -> None:
     assert candidate["env"]["IMAGE_REF"] == (
         "ghcr.io/approaching-ai/qwen36-gb10"
     )
+    assert candidate["env"]["GRYPE_DB_CACHE_DIR"] == (
+        "/tmp/qwen36-grype-db"
+    )
 
 
 def test_container_applies_hash_pinned_security_upgrades() -> None:

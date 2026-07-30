@@ -33,6 +33,7 @@ from qwen36_repro.metrics import evaluate
 from qwen36_repro.public_evidence import (
     PublicEvidenceError,
     assert_public_text,
+    load_and_assert_public_json,
 )
 
 
@@ -172,11 +173,21 @@ def _assert_public_text(text: str, label: str) -> None:
         raise MaterializationError(str(error)) from error
 
 
-def _read_json(path: Path, label: str) -> object:
+def _read_json(
+    path: Path,
+    label: str,
+    *,
+    document_type: str | None = None,
+) -> object:
     try:
         text = path.read_text(encoding="utf-8")
-        _assert_public_text(text, label)
-        return json.loads(text)
+        return load_and_assert_public_json(
+            text,
+            label,
+            document_type=document_type,
+        )
+    except PublicEvidenceError as error:
+        raise MaterializationError(str(error)) from error
     except (OSError, json.JSONDecodeError) as error:
         raise MaterializationError(f"unable to read {label}: {path}") from error
 
@@ -833,7 +844,10 @@ def _supply_chain(
         raw["sbom"],
         "supply_chain.sbom",
     )
-    sbom = _mapping(_read_json(sbom_path, "SPDX SBOM"), "SPDX SBOM")
+    sbom = _mapping(
+        _read_json(sbom_path, "SPDX SBOM", document_type="spdx"),
+        "SPDX SBOM",
+    )
     if (
         not str(sbom.get("spdxVersion", "")).startswith("SPDX-")
         or not isinstance(sbom.get("packages"), list)
@@ -856,7 +870,11 @@ def _supply_chain(
         "supply_chain.vulnerability_report",
     )
     vulnerability = _mapping(
-        _read_json(vulnerability_path, "Grype vulnerability report"),
+        _read_json(
+            vulnerability_path,
+            "Grype vulnerability report",
+            document_type="vulnerability",
+        ),
         "Grype vulnerability report",
     )
     descriptor = _mapping(
