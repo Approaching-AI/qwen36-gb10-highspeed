@@ -1,10 +1,11 @@
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-# Qwen3.6-35B-A3B on NVIDIA GB10
+# 单台 NVIDIA GB10 以 70.9 tok/s 运行 Qwen3.6-35B-A3B
 
-> **正式版本认证中。** 当前公开参考候选已达到
-> `PRIVATE_REFERENCE_VALIDATED`；签名镜像和 Test15 独立复现写入 `v1.0.0`
-> 之前，`STABLE_RELEASE` 仍保持 `UNRELEASED`。
+> **已在两台独立 NVIDIA GB10 上完成复现。** `v1.0.0` 锁定源码 commit、
+> 签名镜像 digest、模型文件、profiles、workload、原始轮次和双机证据。
+
+`REPRODUCED_ON_SECOND_GB10` · `v1.0.0`
 
 这是面向 NVIDIA GB10 与 DGX Spark 的 Qwen3.6-35B-A3B 全 BF16 高速推理
 交付，采用定制 SGLang 运行时、Qwen3.6-35B-A3B-DFlash 推测解码和
@@ -14,21 +15,23 @@ FlashInfer attention。
 
 | Profile | 缓存语义 | TTFT | Prefill | Decode |
 | --- | --- | ---: | ---: | ---: |
-| `cache-on` | 冷缓存核心 workload | 24.82 s | 4,263 tok/s | **74.6 tok/s** |
-| `cache-on-hit` | 已预热前缀补充 workload | 7.90 s | 8,295 tok/s | **73.8 tok/s** |
-| `cache-off` | 无缓存冷请求 | 25.06 s | 4,226 tok/s | **74.1 tok/s** |
+| `cache-on` | 冷缓存核心 workload | 24.92 s | 4,244 tok/s | **70.9 tok/s** |
+| `cache-on-hit` | 已预热前缀补充 workload | 7.94 s | 8,257 tok/s | **69.9 tok/s** |
+| `cache-off` | 无缓存冷请求 | 24.98 s | 4,226 tok/s | **71.1 tok/s** |
 
-这些是公开参考候选在单台 GB10 上得到的三轮中位数，不是最终双机结论。请查看
-[候选汇总](validation/private-reference/20260714T134918Z-eb706d230c41/report.md)了解汇总，
-以及逐轮的 [cache-on 冷缓存证据](validation/private-reference/20260714T134918Z-eb706d230c41/cache-on/raw-results.json)、
-[cache-on 已预热前缀证据](validation/private-reference/20260714T134918Z-eb706d230c41/cache-on/cache-hit-raw.json)
-和 [cache-off 冷请求证据](validation/private-reference/20260714T134918Z-eb706d230c41/cache-off/raw-results.json)。
-正式 README 的数值将对照 `releases/v1.0.0/release-lock.yaml` 核验。
+以上数值是签名参考系统的三轮中位数。第二台独立 GB10 的两套核心 profile
+均在正式版本 ±5% 验收范围内复现。请查看
+[正式 release-lock 证据](releases/v1.0.0/release-lock.yaml)，其中包含原始轮次、
+严格环境报告、硬件指纹、镜像签名、SBOM、provenance 与双机认证记录。
+
+## 证据，而非截图
+
+以上每项性能结论都能追溯到正式 lock 中经过校验和保护的机器可读证据，不依赖截图
+或手工录入的 benchmark 汇总。
 
 ## 快速开始
 
-以下是未来正式 tag 的命令；`STABLE_RELEASE` 仍为 `UNRELEASED` 时不能运行。
-在此之前，请 Star 或 Watch 此仓库，并查看构建与基准测试方法。
+以下一键流程通过 `STABLE_RELEASE` 选择签名的 `v1.0.0` 契约：
 
 ```bash
 git clone https://github.com/Approaching-AI/qwen36-gb10-highspeed.git
@@ -61,7 +64,7 @@ export QWEN36_POWER_SUPPLY_ATTESTED=1
 严格 preflight 要求模型根目录所在文件系统至少有 160,000,000,000 bytes 可用空间，
 用于权重、断点续传临时文件、运行时镜像和结果。正式 `release-lock.yaml` 还会锁定
 Git commit、模型 revision 及逐文件哈希、profile 与 workload、参考结果、不可变镜像
-digest、Cosign identity、SBOM 和构建 provenance。当前公开候选尚未提供这份最终的
+digest、Cosign identity、SBOM 和构建 provenance。`v1.0.0` 已提供这份可审计的
 签名正式版本契约。
 
 ## 复现标准
@@ -140,7 +143,7 @@ daemon。严格测试前应停止其他 GPU workload，使用 NVIDIA 随附的 2
 
 ## 社区参与
 
-- Star 或 Watch 本仓库，关注完成认证的 `v1.0.0`。
+- Star 或 Watch 本仓库，关注后续经过认证的运行时更新。
 - 正式 tag 发布后，在 GB10 上复现两套 profile，并通过
   [复现 Issue 模板](.github/ISSUE_TEMPLATE/reproduction-zh-CN.yml)分享脱敏证据。
 - 提交运行时修改前请阅读 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)。

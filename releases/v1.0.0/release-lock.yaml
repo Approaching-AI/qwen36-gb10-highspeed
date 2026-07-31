@@ -1,0 +1,414 @@
+schema_version: 1
+release: v1.0.0
+release_state: final
+provenance:
+  git_commit: 0905b886b27be6040d26b227e758b0b6f2b5b84d
+  integrity:
+    files:
+    - path: benchmark/runner/client.py
+      sha256: fb997cea36fc355a735a629c63569d0c6132a6c571eaef7e43c5f6f1acfed2e2
+    - path: benchmark/workloads/cache-off.yaml
+      sha256: 295b21b8d1d42139ccbe172b4fa141809674811f9a5e6ca96bb311a064041f6f
+    - path: benchmark/workloads/cache-on-hit.yaml
+      sha256: f1121f1dee0813ae9b6d59bc9ed343c34f952fa6592f3fc90bf809e134017ce6
+    - path: benchmark/workloads/cache-on.yaml
+      sha256: 295b21b8d1d42139ccbe172b4fa141809674811f9a5e6ca96bb311a064041f6f
+    - path: container/source-manifest.txt
+      sha256: 1f9a5a350d1286ce0649439438b9c0ba979f284f3a721332b04f4dcf073c54eb
+    - path: profiles/cache-off/compose.yaml
+      sha256: 822e9abf00b7aed1904f30cb17e4a4d300a842336684731fa7a18509f5d074a1
+    - path: profiles/cache-off/profile.yaml
+      sha256: 6c2884fbda1eacfbf008f242cfe3ba847f3b0654a82c0acb6d9af587464994cb
+    - path: profiles/cache-on/compose.yaml
+      sha256: 53f5538ebaf9b0d79d0bdcea8699f0be684c9148edc798d847db7a659a98cb96
+    - path: profiles/cache-on/profile.yaml
+      sha256: ad6ea1c5de8f509a15041f9bed0e0466a7a7bf503cd2c70ad45cc883128bee34
+    - path: pyproject.toml
+      sha256: 51559aee0e5284bccaf46121a0bfa30dde80e6893b6b5646b6b6de62d4236f87
+    - path: reproduce.sh
+      sha256: 930562c1b3daa6d02d4a56cef1ef3f91b19ec61556197839bbe2409d68fc0f3a
+    - path: src/qwen36_repro/__init__.py
+      sha256: 91447944015cec709e8aa7655f7e9d64e1e4508e7023a57fe3746911c0fc6fed
+    - path: src/qwen36_repro/cli.py
+      sha256: 85123f0c5f165f11a822931a1a470bbee547f80f8b92b210a4c4d30c44e5894d
+    - path: src/qwen36_repro/download.py
+      sha256: 3ed30187d4b6c299d8b63cb8ced6dcee2a4a92662d3c090a3ffa57d17b24c211
+    - path: src/qwen36_repro/host.py
+      sha256: f63a4002aa9e1451329cc30177b9ac7be7b8fac440fb876feba60bd26be89db8
+    - path: src/qwen36_repro/image.py
+      sha256: c25facbcf9cf3c6b58c5e74ae1f863c11863771325c7b40ad69432e3bbb542f9
+    - path: src/qwen36_repro/lockfile.py
+      sha256: 18421a059f5b1bad63db38486f250535aab14de76358c7e45c8c71ebc5f8c444
+    - path: src/qwen36_repro/metrics.py
+      sha256: 79fced74d77495da8ddc1c6bc7efe0a69a073f67978085ee2fbe3b97732200fa
+    - path: src/qwen36_repro/report.py
+      sha256: eefc824042f206dfd5361abb62c4ebe05642fc1787df7d63b15e524c3098cab3
+    - path: src/qwen36_repro/runtime.py
+      sha256: 44a95c3323259622537ffd4719dfb3f1b7ee13495a9d17433db1418db0f2c073
+    - path: src/qwen36_repro/server_state.py
+      sha256: 895ed83e25beb09a67c9a1d3831c37917930c166a1b4094c7f0b74029002e161
+    - path: src/qwen36_repro/sources.py
+      sha256: e4d8ba45d0c460f8e95e0e30609be96f4bc518ac6a848481bb1a9824244cf59a
+    - path: tools/capture_candidate_host.py
+      sha256: a620172775ab583db6690afc78655fec1a7279f5beace534f10574c8f6837d0f
+    - path: tools/verify_final_release.py
+      sha256: be1bbafd1d2fc4255da2a99ef3444e69a02018715757376e65bfba99e0b54eb0
+  base_image: docker.io/lmsysorg/sglang@sha256:f9860e7a07845585ccf082ec97bba712086bf10ef9ddaa317085a4a0316a4b8e
+  sglang_commit: 5a15cde858ea09b77116212a39356f2fc51b8584
+  container_source_manifest_sha256: 1f9a5a350d1286ce0649439438b9c0ba979f284f3a721332b04f4dcf073c54eb
+  signature_bundle_sha256: e69a9953e4f3f855f226956c77ab0c3e051f86cf3791d8979f07ad646d923f0f
+  signature_bundle:
+    path: releases/v1.0.0/evidence/e69a9953e4f3f855f226956c77ab0c3e051f86cf3791d8979f07ad646d923f0f-cosign-bundle.json
+    sha256: e69a9953e4f3f855f226956c77ab0c3e051f86cf3791d8979f07ad646d923f0f
+  hardware_fingerprint_sha256: 922677d5e818639188e7336ce6a49016b6ccfe0541a3caab94190b257c1d0254
+  hardware_fingerprint:
+    path: releases/v1.0.0/evidence/23e9d1dbef1367cd328e1064f93f6926927e66efbed0c033818886d66048a65c-hardware.yaml
+    sha256: 23e9d1dbef1367cd328e1064f93f6926927e66efbed0c033818886d66048a65c
+    fingerprint_sha256: 922677d5e818639188e7336ce6a49016b6ccfe0541a3caab94190b257c1d0254
+  licenses:
+  - LICENSE
+  - NOTICE
+  - docs/licenses.md
+  - docs/en/licenses.md
+  - docs/zh-CN/licenses.md
+  supply_chain:
+    sbom:
+      path: releases/v1.0.0/evidence/9acaf9e15815e80d43ea25665ecc25e0951289b755f0ef616b0b127b787f97dc-sbom.spdx.json
+      sha256: 9acaf9e15815e80d43ea25665ecc25e0951289b755f0ef616b0b127b787f97dc
+      format: spdx-json
+    provenance_bundle:
+      path: releases/v1.0.0/evidence/00333201c6d59bef8afe1381df855d4a4578e05f9929e66d8dd042ca0a4a50e3-provenance.jsonl
+      sha256: 00333201c6d59bef8afe1381df855d4a4578e05f9929e66d8dd042ca0a4a50e3
+      format: github-attestation-jsonl
+    vulnerability_report:
+      path: releases/v1.0.0/evidence/4542d7db32bec9b612031a5828f0634dd739574fbec8baec689f425fc3bbfd8b-vulnerability-report.json
+      sha256: 4542d7db32bec9b612031a5828f0634dd739574fbec8baec689f425fc3bbfd8b
+      format: grype-json
+      severity_cutoff: high
+  legal_review:
+    path: releases/v1.0.0/evidence/1fd49c679faaede110ac032c32dec6ed909216bf5b8c89b66724a0c3c0e62633-dflash-review.yaml
+    sha256: 1fd49c679faaede110ac032c32dec6ed909216bf5b8c89b66724a0c3c0e62633
+    component: Qwen3.6-35B-A3B-DFlash
+    source_revisions:
+      huggingface: 42d3b34d588423cdae7ba8f53a8cf7789346a719
+      modelscope: 7606824016476fcf1032f7c47f1e8f8882d71b27
+    decision: approved-upstream-download-only
+    redistribution_allowed: false
+    reviewed_at: '2026-07-31'
+    reviewer: rjckkkkk (project maintainer)
+  certification:
+  - machine_id: candidate-30511476094-3
+    hardware_fingerprint_sha256: 922677d5e818639188e7336ce6a49016b6ccfe0541a3caab94190b257c1d0254
+    device_identity_commitment_sha256: 4d4fe5e10fc0189ee503a1eb5610608ce6d8be6419e5d626cdcdd88a92e1e59e
+    independent_physical_machine_attested: true
+    sha256: 184459aa18967ca1ed0f3a53c2b71185530e49bd763068299cf1b4678b2bd975
+    path: releases/v1.0.0/evidence/184459aa18967ca1ed0f3a53c2b71185530e49bd763068299cf1b4678b2bd975-candidate-30511476094-3-certification.json
+    profiles:
+      cache-on:
+        status: REPRODUCED
+        raw_results_sha256: cf603bf04ec719dc4d2d78e42549d068a0b3a6c89fed7badfe1181a900411022
+        raw_results: releases/v1.0.0/evidence/cf603bf04ec719dc4d2d78e42549d068a0b3a6c89fed7badfe1181a900411022-cache-on-certification-raw.json
+        environment_sha256: bdd0adefce51f82d978db2f543f8da5b96ae19d18bbeb30d10b88750964a339a
+        environment: releases/v1.0.0/evidence/bdd0adefce51f82d978db2f543f8da5b96ae19d18bbeb30d10b88750964a339a-cache-on-environment.json
+        profile_sha256: ad6ea1c5de8f509a15041f9bed0e0466a7a7bf503cd2c70ad45cc883128bee34
+        compose_sha256: 53f5538ebaf9b0d79d0bdcea8699f0be684c9148edc798d847db7a659a98cb96
+        workload_sha256: 295b21b8d1d42139ccbe172b4fa141809674811f9a5e6ca96bb311a064041f6f
+      cache-off:
+        status: REPRODUCED
+        raw_results_sha256: 96fd85b802aa78c214a04515da00d3f2c3360a4f23a28b6f52aa1ceceb326d0a
+        raw_results: releases/v1.0.0/evidence/96fd85b802aa78c214a04515da00d3f2c3360a4f23a28b6f52aa1ceceb326d0a-cache-off-certification-raw.json
+        environment_sha256: 56215dd07ed12cdc7a840990736efa1a52c274e4d5d740a772e78871ec37dacf
+        environment: releases/v1.0.0/evidence/56215dd07ed12cdc7a840990736efa1a52c274e4d5d740a772e78871ec37dacf-cache-off-environment.json
+        profile_sha256: 6c2884fbda1eacfbf008f242cfe3ba847f3b0654a82c0acb6d9af587464994cb
+        compose_sha256: 822e9abf00b7aed1904f30cb17e4a4d300a842336684731fa7a18509f5d074a1
+        workload_sha256: 295b21b8d1d42139ccbe172b4fa141809674811f9a5e6ca96bb311a064041f6f
+  - machine_id: gb10-certification-b
+    hardware_fingerprint_sha256: 922677d5e818639188e7336ce6a49016b6ccfe0541a3caab94190b257c1d0254
+    device_identity_commitment_sha256: bd2736d77875f229667efa02f4aadce682f6cd0425d39df86d854cf58f5848a1
+    independent_physical_machine_attested: true
+    sha256: 82e8c9878fc37c671a5fa81a5644b3432253b7fc9f9d2b931d9e135268acb77c
+    path: releases/v1.0.0/evidence/82e8c9878fc37c671a5fa81a5644b3432253b7fc9f9d2b931d9e135268acb77c-gb10-certification-b-certification.json
+    profiles:
+      cache-on:
+        status: REPRODUCED
+        raw_results_sha256: cebf56a35110582f77a2d3805824b6ee50d79eb113d463453725e3236baf54ed
+        raw_results: releases/v1.0.0/evidence/cebf56a35110582f77a2d3805824b6ee50d79eb113d463453725e3236baf54ed-raw-results.json
+        environment_sha256: 3444c393f4bafaf22a3a53830782de0d62f5db544dda3ababce168c00a82efe2
+        environment: releases/v1.0.0/evidence/3444c393f4bafaf22a3a53830782de0d62f5db544dda3ababce168c00a82efe2-environment.json
+        profile_sha256: ad6ea1c5de8f509a15041f9bed0e0466a7a7bf503cd2c70ad45cc883128bee34
+        compose_sha256: 53f5538ebaf9b0d79d0bdcea8699f0be684c9148edc798d847db7a659a98cb96
+        workload_sha256: 295b21b8d1d42139ccbe172b4fa141809674811f9a5e6ca96bb311a064041f6f
+      cache-off:
+        status: REPRODUCED
+        raw_results_sha256: d697dfe2b62e761d08c2d8421813fc0c5d0d23859704c1cb785404721a68c3ee
+        raw_results: releases/v1.0.0/evidence/d697dfe2b62e761d08c2d8421813fc0c5d0d23859704c1cb785404721a68c3ee-raw-results.json
+        environment_sha256: 95cc7b7f8dacd53136138ed056118f3d7312ce6c3117adac47c43b6a764022a6
+        environment: releases/v1.0.0/evidence/95cc7b7f8dacd53136138ed056118f3d7312ce6c3117adac47c43b6a764022a6-environment.json
+        profile_sha256: 6c2884fbda1eacfbf008f242cfe3ba847f3b0654a82c0acb6d9af587464994cb
+        compose_sha256: 822e9abf00b7aed1904f30cb17e4a4d300a842336684731fa7a18509f5d074a1
+        workload_sha256: 295b21b8d1d42139ccbe172b4fa141809674811f9a5e6ca96bb311a064041f6f
+  evidence:
+  - path: releases/v1.0.0/evidence/00333201c6d59bef8afe1381df855d4a4578e05f9929e66d8dd042ca0a4a50e3-provenance.jsonl
+    sha256: 00333201c6d59bef8afe1381df855d4a4578e05f9929e66d8dd042ca0a4a50e3
+    size: 11316
+  - path: releases/v1.0.0/evidence/184459aa18967ca1ed0f3a53c2b71185530e49bd763068299cf1b4678b2bd975-candidate-30511476094-3-certification.json
+    sha256: 184459aa18967ca1ed0f3a53c2b71185530e49bd763068299cf1b4678b2bd975
+    size: 2115
+  - path: releases/v1.0.0/evidence/1fd49c679faaede110ac032c32dec6ed909216bf5b8c89b66724a0c3c0e62633-dflash-review.yaml
+    sha256: 1fd49c679faaede110ac032c32dec6ed909216bf5b8c89b66724a0c3c0e62633
+    size: 319
+  - path: releases/v1.0.0/evidence/23e9d1dbef1367cd328e1064f93f6926927e66efbed0c033818886d66048a65c-hardware.yaml
+    sha256: 23e9d1dbef1367cd328e1064f93f6926927e66efbed0c033818886d66048a65c
+    size: 624
+  - path: releases/v1.0.0/evidence/3444c393f4bafaf22a3a53830782de0d62f5db544dda3ababce168c00a82efe2-environment.json
+    sha256: 3444c393f4bafaf22a3a53830782de0d62f5db544dda3ababce168c00a82efe2
+    size: 885
+  - path: releases/v1.0.0/evidence/4542d7db32bec9b612031a5828f0634dd739574fbec8baec689f425fc3bbfd8b-vulnerability-report.json
+    sha256: 4542d7db32bec9b612031a5828f0634dd739574fbec8baec689f425fc3bbfd8b
+    size: 13056863
+  - path: releases/v1.0.0/evidence/56215dd07ed12cdc7a840990736efa1a52c274e4d5d740a772e78871ec37dacf-cache-off-environment.json
+    sha256: 56215dd07ed12cdc7a840990736efa1a52c274e4d5d740a772e78871ec37dacf
+    size: 791
+  - path: releases/v1.0.0/evidence/608af6a47d393fa5be8230733890cee71f1ca200045371456e073d61ac5efcb4-cache-on-hit-raw.json
+    sha256: 608af6a47d393fa5be8230733890cee71f1ca200045371456e073d61ac5efcb4
+    size: 618
+  - path: releases/v1.0.0/evidence/82e8c9878fc37c671a5fa81a5644b3432253b7fc9f9d2b931d9e135268acb77c-gb10-certification-b-certification.json
+    sha256: 82e8c9878fc37c671a5fa81a5644b3432253b7fc9f9d2b931d9e135268acb77c
+    size: 2062
+  - path: releases/v1.0.0/evidence/95cc7b7f8dacd53136138ed056118f3d7312ce6c3117adac47c43b6a764022a6-environment.json
+    sha256: 95cc7b7f8dacd53136138ed056118f3d7312ce6c3117adac47c43b6a764022a6
+    size: 886
+  - path: releases/v1.0.0/evidence/96fd85b802aa78c214a04515da00d3f2c3360a4f23a28b6f52aa1ceceb326d0a-cache-off-certification-raw.json
+    sha256: 96fd85b802aa78c214a04515da00d3f2c3360a4f23a28b6f52aa1ceceb326d0a
+    size: 1037
+  - path: releases/v1.0.0/evidence/9acaf9e15815e80d43ea25665ecc25e0951289b755f0ef616b0b127b787f97dc-sbom.spdx.json
+    sha256: 9acaf9e15815e80d43ea25665ecc25e0951289b755f0ef616b0b127b787f97dc
+    size: 28644594
+  - path: releases/v1.0.0/evidence/a5ead8f2d470657a78a5f51afa900bc5bcd30288dc22ec988b2fa110ce2b18cc-main-local.yaml
+    sha256: a5ead8f2d470657a78a5f51afa900bc5bcd30288dc22ec988b2fa110ce2b18cc
+    size: 4742
+  - path: releases/v1.0.0/evidence/aa79bcb0dc9b5740f7213d6059196a6d9041a97fb521ca366d6103eb814ee606-cache-on-raw.json
+    sha256: aa79bcb0dc9b5740f7213d6059196a6d9041a97fb521ca366d6103eb814ee606
+    size: 1232
+  - path: releases/v1.0.0/evidence/b661771b0f3b74551e40199d632137778697873fd3322a089381a45b14da0318-draft-local.yaml
+    sha256: b661771b0f3b74551e40199d632137778697873fd3322a089381a45b14da0318
+    size: 405
+  - path: releases/v1.0.0/evidence/bdd0adefce51f82d978db2f543f8da5b96ae19d18bbeb30d10b88750964a339a-cache-on-environment.json
+    sha256: bdd0adefce51f82d978db2f543f8da5b96ae19d18bbeb30d10b88750964a339a
+    size: 790
+  - path: releases/v1.0.0/evidence/cebf56a35110582f77a2d3805824b6ee50d79eb113d463453725e3236baf54ed-raw-results.json
+    sha256: cebf56a35110582f77a2d3805824b6ee50d79eb113d463453725e3236baf54ed
+    size: 2056
+  - path: releases/v1.0.0/evidence/cf603bf04ec719dc4d2d78e42549d068a0b3a6c89fed7badfe1181a900411022-cache-on-certification-raw.json
+    sha256: cf603bf04ec719dc4d2d78e42549d068a0b3a6c89fed7badfe1181a900411022
+    size: 1567
+  - path: releases/v1.0.0/evidence/d03c56279e9226fff8d934770f9694bd2b3ecf870f226ff30b29778d26c1d2db-cache-off-raw.json
+    sha256: d03c56279e9226fff8d934770f9694bd2b3ecf870f226ff30b29778d26c1d2db
+    size: 1233
+  - path: releases/v1.0.0/evidence/d697dfe2b62e761d08c2d8421813fc0c5d0d23859704c1cb785404721a68c3ee-raw-results.json
+    sha256: d697dfe2b62e761d08c2d8421813fc0c5d0d23859704c1cb785404721a68c3ee
+    size: 1389
+  - path: releases/v1.0.0/evidence/e69a9953e4f3f855f226956c77ab0c3e051f86cf3791d8979f07ad646d923f0f-cosign-bundle.json
+    sha256: e69a9953e4f3f855f226956c77ab0c3e051f86cf3791d8979f07ad646d923f0f
+    size: 11047
+hardware:
+  os: linux
+  architecture: arm64
+  accelerator_pattern: (?:NVIDIA GB10|DGX Spark)
+  driver_pattern: 580\.126\.09
+  kernel_pattern: 6\.14\.0\-1015\-nvidia
+  minimum_free_bytes: 160000000000
+  cuda_version_pattern: 13\.0
+  firmware_pattern: 9A\.0B\.0F\.00\.1D
+  minimum_memory_mib: 120000
+  minimum_available_memory_bytes: 80000000000
+  maximum_temperature_c: 80
+  require_nvidia_container_runtime: true
+  power_supply_requirement: NVIDIA supplied 240W adapter
+  device_identity_salt: df17efdd78d10d9e1724f25ad8fc5a754ab581191676678d9c7f3e08ce483318
+models:
+  main:
+    directory: Qwen3.6-35B-A3B
+    sources:
+      huggingface:
+        repo: Qwen/Qwen3.6-35B-A3B
+        revision: 995ad96eacd98c81ed38be0c5b274b04031597b0
+      modelscope:
+        repo: Qwen/Qwen3.6-35B-A3B
+        revision: a005c49d476ed5a283c9ec0d2a6b524723f4d925
+    files:
+    - path: chat_template.jinja
+      size: 7764
+      sha256: e84f32a23fdda27689f868aa4a1a5621f41133e51a48d7f3efcbea2839574259
+    - path: config.json
+      size: 3686
+      sha256: 93a4693fa9d8392fbfccd4b3c9873f4bfdcb14fdede978b123d07d19675efe99
+    - path: generation_config.json
+      size: 202
+      sha256: e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e
+    - path: merges.txt
+      size: 3353259
+      sha256: a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d
+    - path: model-00001-of-00026.safetensors
+      size: 3996199712
+      sha256: adee7bcb930aed22e0677e58d4873b48dadb1ed8001cb5c6a0487286eadb3478
+    - path: model-00002-of-00026.safetensors
+      size: 1284907696
+      sha256: 88f2dfd2b9e73e4b70be533dbf61bcfa3c9a0003758900fcbc9d9b96f5751d4b
+    - path: model-00003-of-00026.safetensors
+      size: 3357898360
+      sha256: 8f7d72178d3f4431864978e5bcfa4c6cb1c204bc00590644d90bb19d6d522eeb
+    - path: model-00004-of-00026.safetensors
+      size: 3370808712
+      sha256: 12d7db38689ba3c8af74b23ef8523eca41e0cd95db870583d0663a3ee8a6bd60
+    - path: model-00005-of-00026.safetensors
+      size: 3357898360
+      sha256: a836047305d0f7a7b50f0815d09d5c03ec03d59ec2c763fcdc4bf7e9936bf902
+    - path: model-00006-of-00026.safetensors
+      size: 3959424904
+      sha256: c9080d718e9c5f9e337443225aa417d4c24d00ae7995d76ee3f1cc296b557d15
+    - path: model-00007-of-00026.safetensors
+      size: 1096788232
+      sha256: e8c05e23131b1dd45a455ec38cfac7db14667358268623c3938d00cf3e959a68
+    - path: model-00008-of-00026.safetensors
+      size: 3946842008
+      sha256: 4b6a6d495053089f4a80e7cbc82e848fba44e2c0c60122233d8fdff79fa7b296
+    - path: model-00009-of-00026.safetensors
+      size: 1096460848
+      sha256: a31a954bb72d1c714e751bf0aabf2ff533f5a509693ebf7dd22ad6e90be46f67
+    - path: model-00010-of-00026.safetensors
+      size: 3946841992
+      sha256: 246560e66570fe746653b8443e245dc334c9b8b831ea43d2d9f1b7d98623994e
+    - path: model-00011-of-00026.safetensors
+      size: 1096460752
+      sha256: 7180392817fe3ecb3a27a1da43b7ff22c1a94806bac49975f9f122c3126df675
+    - path: model-00012-of-00026.safetensors
+      size: 3409971080
+      sha256: 043fb525f6625c2f2acb75e65a9959ee3fa7b6e3fdd2034b5cfe1859b01d3cfb
+    - path: model-00013-of-00026.safetensors
+      size: 1633331664
+      sha256: 33a20fb20a21379bf43c84a43105f9c0cc35bd50d740b1c302dcbe4b700f5425
+    - path: model-00014-of-00026.safetensors
+      size: 3422553872
+      sha256: be823e33c5cb6120ad3769d081f34a2449dc2358041fca7c29d636c1ba19130d
+    - path: model-00015-of-00026.safetensors
+      size: 1633659224
+      sha256: a89d547c6f9d0b535ee5ea2f2478f163089539f3f0dd330cb23d278a19d76123
+    - path: model-00016-of-00026.safetensors
+      size: 3946842136
+      sha256: 69fc3ae0316482288afdcdd0b9eb7d626703ae26f7567e89aa3fc8d1ffd4ff5b
+    - path: model-00017-of-00026.safetensors
+      size: 1096460608
+      sha256: e356e3943cf3852b76bb8992e674f3256013e27d54b78e8250514151cdc29637
+    - path: model-00018-of-00026.safetensors
+      size: 3946841992
+      sha256: 9e5e63fd1cc7d6848330c1fa363dfcb661bbc2ac87e672d0e28b71c9cb7f3c7f
+    - path: model-00019-of-00026.safetensors
+      size: 1096460808
+      sha256: 708644ad34f1de727bf484f396944d8ec628645d52c183e9a992e65671685e21
+    - path: model-00020-of-00026.safetensors
+      size: 3409971072
+      sha256: ca083a1d1aa64f8e8a785998f543a43374f13436dc85d396eee4e72c7a84e1ae
+    - path: model-00021-of-00026.safetensors
+      size: 1633331744
+      sha256: ada4ae48f3d48fe01b4c53f2f82bce25e798a9631fd33959c881156fef2ccbce
+    - path: model-00022-of-00026.safetensors
+      size: 3370808752
+      sha256: def207fb42d7db31efb512755557763c23233c6e4d4c433027cb5102a7bce2f7
+    - path: model-00023-of-00026.safetensors
+      size: 3357898392
+      sha256: 864d52ca7768a36f514069222e8de8626264ae124097ba8fcce5b5da2c6e2ed7
+    - path: model-00024-of-00026.safetensors
+      size: 3370808752
+      sha256: 391acd27420cdce5935ff18152423c70620d19dac3c39a5ef1a81d369f82d737
+    - path: model-00025-of-00026.safetensors
+      size: 3832888256
+      sha256: 778e7f76602f05042b69ba7f3ec91f1fdffef390540b16074041c258fb81d154
+    - path: model-00026-of-00026.safetensors
+      size: 2231416848
+      sha256: 1a97404220077ed3d4182e10385b152004cab608377f50cec9f54a6b8d28b613
+    - path: model.safetensors.index.json
+      size: 98383
+      sha256: 41b9356101ebf8e7519e150dc811f80c4226e727301fbb032b890f006ed0be83
+    - path: preprocessor_config.json
+      size: 390
+      sha256: 27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516
+    - path: tokenizer.json
+      size: 12807982
+      sha256: 5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42
+    - path: tokenizer_config.json
+      size: 16718
+      sha256: 5186f0defcd7f232382c7f0aebcd2252d073bb921ab240e407b7ae8745d2b29b
+    - path: video_preprocessor_config.json
+      size: 385
+      sha256: 7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13
+    - path: vocab.json
+      size: 6722759
+      sha256: ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003
+    manifest_sha256: a5ead8f2d470657a78a5f51afa900bc5bcd30288dc22ec988b2fa110ce2b18cc
+    manifest_path: releases/v1.0.0/evidence/a5ead8f2d470657a78a5f51afa900bc5bcd30288dc22ec988b2fa110ce2b18cc-main-local.yaml
+  draft:
+    directory: Qwen3.6-35B-A3B-DFlash
+    sources:
+      huggingface:
+        repo: z-lab/Qwen3.6-35B-A3B-DFlash
+        revision: 42d3b34d588423cdae7ba8f53a8cf7789346a719
+      modelscope:
+        repo: z-lab/Qwen3.6-35B-A3B-DFlash
+        revision: 7606824016476fcf1032f7c47f1e8f8882d71b27
+    files:
+    - path: config.json
+      size: 1324
+      sha256: d2be70579f0b8e7b109e776dbf14bd88ac5be115d2dabbb20e6373988939f410
+    - path: dflash.py
+      size: 8345
+      sha256: 80d58268f8839a22cad42516cc95d127b79fca194d25ee7a8cc4d610bc8f560e
+    - path: model.safetensors
+      size: 948000184
+      sha256: 6db5c712b4f3d924026162ad1aedf7fd1fef32437690451137f967d9b7160144
+    manifest_sha256: b661771b0f3b74551e40199d632137778697873fd3322a089381a45b14da0318
+    manifest_path: releases/v1.0.0/evidence/b661771b0f3b74551e40199d632137778697873fd3322a089381a45b14da0318-draft-local.yaml
+profiles:
+  cache-on:
+    image: &id001
+      ref: ghcr.io/approaching-ai/qwen36-gb10@sha256:d4e9505469af37e7c65b83a8e9a6b3025173ab9836366443eacee2dbf0493ae7
+      cosign_identity: https://github.com/Approaching-AI/qwen36-gb10-highspeed/.github/workflows/candidate.yml@refs/heads/main
+      oidc_issuer: https://token.actions.githubusercontent.com
+    compose_file: profiles/cache-on/compose.yaml
+    health_url: http://127.0.0.1:30000/health
+    workload: benchmark/workloads/cache-on.yaml
+    workload_sha256: 295b21b8d1d42139ccbe172b4fa141809674811f9a5e6ca96bb311a064041f6f
+    reference:
+      ttft_ms: 24921.324755499998
+      prefill_tps: 4243.634775313992
+      decode_tps: 70.92191368955393
+    tolerance: 0.05
+    cv_limit: 0.03
+    profile_sha256: ad6ea1c5de8f509a15041f9bed0e0466a7a7bf503cd2c70ad45cc883128bee34
+    compose_sha256: 53f5538ebaf9b0d79d0bdcea8699f0be684c9148edc798d847db7a659a98cb96
+    raw_results_sha256: aa79bcb0dc9b5740f7213d6059196a6d9041a97fb521ca366d6103eb814ee606
+    raw_results: releases/v1.0.0/evidence/aa79bcb0dc9b5740f7213d6059196a6d9041a97fb521ca366d6103eb814ee606-cache-on-raw.json
+    supplemental_workload: benchmark/workloads/cache-on-hit.yaml
+    supplemental_workload_sha256: f1121f1dee0813ae9b6d59bc9ed343c34f952fa6592f3fc90bf809e134017ce6
+    supplemental_raw_results_sha256: 608af6a47d393fa5be8230733890cee71f1ca200045371456e073d61ac5efcb4
+    supplemental_raw_results: releases/v1.0.0/evidence/608af6a47d393fa5be8230733890cee71f1ca200045371456e073d61ac5efcb4-cache-on-hit-raw.json
+    supplemental_result:
+      ttft_ms: 7936.652311999999
+      prefill_tps: 8257.385787318839
+      decode_tps: 69.93032355226073
+  cache-off:
+    image: *id001
+    compose_file: profiles/cache-off/compose.yaml
+    health_url: http://127.0.0.1:30000/health
+    workload: benchmark/workloads/cache-off.yaml
+    workload_sha256: 295b21b8d1d42139ccbe172b4fa141809674811f9a5e6ca96bb311a064041f6f
+    reference:
+      ttft_ms: 24975.711992999997
+      prefill_tps: 4226.270638990295
+      decode_tps: 71.08578384408693
+    tolerance: 0.05
+    cv_limit: 0.03
+    profile_sha256: 6c2884fbda1eacfbf008f242cfe3ba847f3b0654a82c0acb6d9af587464994cb
+    compose_sha256: 822e9abf00b7aed1904f30cb17e4a4d300a842336684731fa7a18509f5d074a1
+    raw_results_sha256: d03c56279e9226fff8d934770f9694bd2b3ecf870f226ff30b29778d26c1d2db
+    raw_results: releases/v1.0.0/evidence/d03c56279e9226fff8d934770f9694bd2b3ecf870f226ff30b29778d26c1d2db-cache-off-raw.json

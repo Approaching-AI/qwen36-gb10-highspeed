@@ -1,0 +1,27 @@
+{
+  "host": {
+    "accelerator": "NVIDIA GB10",
+    "architecture": "aarch64",
+    "available_memory_bytes": 123789193216,
+    "cuda_version": "13.0",
+    "device_identity_commitment_sha256": "bd2736d77875f229667efa02f4aadce682f6cd0425d39df86d854cf58f5848a1",
+    "docker_architecture": "aarch64",
+    "driver": "580.126.09",
+    "firmware_version": "9A.0B.0F.00.1D",
+    "free_bytes": 212913164288,
+    "hardware_fingerprint_sha256": "922677d5e818639188e7336ce6a49016b6ccfe0541a3caab94190b257c1d0254",
+    "issues": [],
+    "kernel": "6.14.0-1015-nvidia",
+    "memory_free_mib": 118054,
+    "memory_mib": 122570,
+    "nvidia_container_runtime": true,
+    "os": "linux",
+    "power_supply_attested": true,
+    "strict_ok": true,
+    "temperature_c": 53,
+    "thermal_slowdown_active": false,
+    "total_memory_bytes": 128524316672
+  },
+  "profile": "cache-off",
+  "release": "v1.0.0"
+}

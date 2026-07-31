@@ -456,7 +456,9 @@ def test_release_successor_whitelist_allows_only_the_final_marketing_switch() ->
         '"releases/$RELEASE_VERSION/"*|reference/*|STABLE_RELEASE|README.md|'
         "README.zh-CN.md|marketing/repository.yaml|assets/social-preview.svg|"
         "assets/social-preview.png|docs/licenses.md|docs/en/licenses.md|"
-        "docs/zh-CN/licenses.md)",
+        "docs/zh-CN/licenses.md|.github/workflows/release.yml|"
+        "tools/scan_public_tree.py|tests/test_scan_public_tree.py|"
+        "tests/test_workflow_policy.py)",
         "*)",
     ]
 

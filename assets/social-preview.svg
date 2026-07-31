@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title description" font-family='Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;'>
   <title id="title">Qwen3.6-35B-A3B on NVIDIA GB10</title>
-  <desc id="description">Full-BF16 inference at 74 plus tokens per second, with a validated private reference and release certification in progress.</desc>
+  <desc id="description">Qwen3.6-35B-A3B full-BF16 inference with a signed image and independent reproduction on two NVIDIA GB10 systems.</desc>
   <defs>
     <style>text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }</style>
     <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
@@ -61,8 +61,8 @@
   </g>
   <text x="72" y="210" fill="#f2fbff" font-size="64" font-weight="760" letter-spacing="-2.5">Qwen3.6-35B-A3B</text>
   <text x="72" y="276" fill="#c9e7ff" font-size="46" font-weight="560" letter-spacing="-1.4">on NVIDIA GB10</text>
-  <text x="72" y="356" fill="#ffffff" font-size="25" font-weight="650" letter-spacing="-0.35">Full-BF16 inference at 74+ tok/s.</text>
-  <text x="72" y="404" fill="#a9c6df" font-size="16" font-weight="500">Auditable · Evidence-backed · Release certification in progress</text>
+  <text x="72" y="356" fill="#ffffff" font-size="25" font-weight="650" letter-spacing="-0.35">Full-BF16 inference at 70.9 tok/s.</text>
+  <text x="72" y="404" fill="#a9c6df" font-size="16" font-weight="500">Signed · Auditable · Reproduced on two GB10 systems</text>
 
   <g transform="translate(72 455)">
     <rect width="171" height="38" rx="19" fill="#0a2840" stroke="#38d7ee" stroke-opacity="0.52"/>
@@ -72,18 +72,18 @@
     <path d="M204 13h9v12h-9z" fill="#bd95ff"/>
     <text x="225" y="24" fill="#e3d8ff" font-size="14" font-weight="700">DGX Spark / GB10</text>
   </g>
-  <text x="72" y="544" fill="#7397b7" font-size="13" font-weight="650" letter-spacing="1.5">PRIVATE REFERENCE VALIDATED  ·  ONE-COMMAND WORKFLOW · FORMAL RELEASE PENDING</text>
+  <text x="72" y="544" fill="#7397b7" font-size="13" font-weight="650" letter-spacing="1.5">SIGNED IMAGE  ·  ONE-COMMAND WORKFLOW · TWO-MACHINE REPRODUCED</text>
 
   <g filter="url(#shadow)">
     <rect x="908" y="144" width="276" height="426" rx="22" fill="url(#panel)" stroke="#c8edff" stroke-opacity="0.30"/>
     <path d="M909 194H1183" stroke="url(#edge)" stroke-width="2"/>
     <circle cx="944" cy="170" r="5" fill="#57e9ff"/>
     <text x="960" y="175" fill="#a9eafe" font-size="13" font-weight="760" letter-spacing="1.8">REFERENCE · CACHE-ON</text>
-    <text x="960" y="438" fill="#f7fcff" font-size="96" font-weight="780" letter-spacing="-5">74.6</text>
+    <text x="960" y="438" fill="#f7fcff" font-size="96" font-weight="780" letter-spacing="-5">70.9</text>
     <text x="960" y="478" fill="#a9d7fb" font-size="22" font-weight="680" letter-spacing="0.2">decode tok/s</text>
     <path d="M960 497h176" stroke="#a8eaff" stroke-opacity="0.28"/>
     <text x="960" y="526" fill="#97b6d4" font-size="13" font-weight="600">FULL-BF16 · MEDIAN</text>
-    <text x="960" y="550" fill="#97b6d4" font-size="13" font-weight="600">PRIVATE-REFERENCE RUN</text>
+    <text x="960" y="550" fill="#97b6d4" font-size="13" font-weight="600">SIGNED v1.0.0 REFERENCE</text>
   </g>
 
   <g transform="translate(1126 78)">

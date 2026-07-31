@@ -1,10 +1,12 @@
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-# Qwen3.6-35B-A3B on NVIDIA GB10
+# Qwen3.6-35B-A3B at 70.9 tok/s on a single NVIDIA GB10
 
-> **Release certification in progress.** The current public reference candidate is
-> `PRIVATE_REFERENCE_VALIDATED`; `STABLE_RELEASE` remains `UNRELEASED` until the
-> signed image and independent Test15 reproduction are bound into `v1.0.0`.
+> **Reproduced on two independent NVIDIA GB10 systems.** `v1.0.0` binds the
+> source commit, signed image digest, model files, profiles, workload, raw
+> rounds, and both-machine evidence.
+
+`REPRODUCED_ON_SECOND_GB10` · `v1.0.0`
 
 Full-BF16 Qwen3.6-35B-A3B inference for NVIDIA GB10 and DGX Spark, powered by
 a tuned SGLang runtime, Qwen3.6-35B-A3B-DFlash speculative decoding, and
@@ -14,23 +16,27 @@ FlashInfer attention.
 
 | Profile | Cache semantics | TTFT | Prefill | Decode |
 | --- | --- | ---: | ---: | ---: |
-| `cache-on` | cold-cache core workload | 24.82 s | 4,263 tok/s | **74.6 tok/s** |
-| `cache-on-hit` | primed-prefix supplemental workload | 7.90 s | 8,295 tok/s | **73.8 tok/s** |
-| `cache-off` | uncached cold requests | 25.06 s | 4,226 tok/s | **74.1 tok/s** |
+| `cache-on` | cold-cache core workload | 24.92 s | 4,244 tok/s | **70.9 tok/s** |
+| `cache-on-hit` | primed-prefix supplemental workload | 7.94 s | 8,257 tok/s | **69.9 tok/s** |
+| `cache-off` | uncached cold requests | 24.98 s | 4,226 tok/s | **71.1 tok/s** |
 
-These are three-round medians from the public reference candidate on one GB10,
-not yet the final two-machine release claim. Inspect the
-[candidate summary](validation/private-reference/20260714T134918Z-eb706d230c41/report.md)
-and the round-level [cache-on cold-cache evidence](validation/private-reference/20260714T134918Z-eb706d230c41/cache-on/raw-results.json),
-[cache-on primed-prefix evidence](validation/private-reference/20260714T134918Z-eb706d230c41/cache-on/cache-hit-raw.json),
-and [cache-off cold-request evidence](validation/private-reference/20260714T134918Z-eb706d230c41/cache-off/raw-results.json).
-The final README values will be checked against `releases/v1.0.0/release-lock.yaml`.
+These are the signed reference system's three-round medians. A second
+independent GB10 reproduced both core profiles within the release's ±5%
+acceptance window. Inspect the
+[final release lock evidence](releases/v1.0.0/release-lock.yaml), including the
+raw rounds, strict environment reports, hardware fingerprint, image signature,
+SBOM, provenance, and both-machine certification records.
+
+## Evidence, not screenshots
+
+Every performance claim above resolves to checksummed machine-readable evidence
+in the final lock. The release does not rely on screenshots or hand-entered
+benchmark summaries.
 
 ## Quick Start
 
-Future formal-tag commands cannot run while `STABLE_RELEASE` is `UNRELEASED`.
-Until then, Star or watch the repository and inspect the build and benchmark
-methodology.
+The one-command path uses `STABLE_RELEASE` to select the signed `v1.0.0`
+contract:
 
 ```bash
 git clone https://github.com/Approaching-AI/qwen36-gb10-highspeed.git
@@ -71,7 +77,7 @@ containing the model root for weights, resumable-download temporary files, the
 runtime image, and results. A formal `release-lock.yaml` also binds the Git
 commit, model revisions and per-file hashes, profile and workload, reference
 results, immutable image digest, Cosign identity, SBOM, and build provenance.
-The public candidate does not yet supply that final signed release contract.
+The `v1.0.0` release supplies that signed, auditable contract.
 
 ## Reproduction Standard
 
@@ -169,7 +175,7 @@ semantics, and statistical rules.
 
 ## Community
 
-- Star or watch the repository for the certified `v1.0.0`.
+- Star or watch the repository for certified runtime updates.
 - After a formal tag is published, reproduce both profiles on a GB10 and share
   sanitized evidence through the
   [reproduction Issue template](.github/ISSUE_TEMPLATE/reproduction.yml).

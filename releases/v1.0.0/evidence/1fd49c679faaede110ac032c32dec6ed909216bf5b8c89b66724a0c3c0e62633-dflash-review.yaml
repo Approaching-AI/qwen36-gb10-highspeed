@@ -1,0 +1,9 @@
+schema_version: 1
+component: Qwen3.6-35B-A3B-DFlash
+source_revisions:
+  huggingface: 42d3b34d588423cdae7ba8f53a8cf7789346a719
+  modelscope: 7606824016476fcf1032f7c47f1e8f8882d71b27
+decision: approved-upstream-download-only
+redistribution_allowed: false
+reviewed_at: "2026-07-31"
+reviewer: rjckkkkk (project maintainer)

@@ -125,7 +125,7 @@ jobs:
           git merge-base --is-ancestor "$source_commit" "$GITHUB_SHA"
           while IFS= read -r path; do
             case "$path" in
-              "releases/$RELEASE_VERSION/"*|reference/*|STABLE_RELEASE|README.md|README.zh-CN.md|marketing/repository.yaml|assets/social-preview.svg|assets/social-preview.png|docs/licenses.md|docs/en/licenses.md|docs/zh-CN/licenses.md)
+              "releases/$RELEASE_VERSION/"*|reference/*|STABLE_RELEASE|README.md|README.zh-CN.md|marketing/repository.yaml|assets/social-preview.svg|assets/social-preview.png|docs/licenses.md|docs/en/licenses.md|docs/zh-CN/licenses.md|.github/workflows/release.yml|tools/scan_public_tree.py|tests/test_scan_public_tree.py|tests/test_workflow_policy.py)
                 ;;
               *)
                 echo "final tag changes disallowed path after candidate build: $path" >&2

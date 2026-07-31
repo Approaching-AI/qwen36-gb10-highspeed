@@ -1,0 +1,31 @@
+{
+  "device_identity_commitment_sha256": "4d4fe5e10fc0189ee503a1eb5610608ce6d8be6419e5d626cdcdd88a92e1e59e",
+  "hardware_fingerprint_sha256": "922677d5e818639188e7336ce6a49016b6ccfe0541a3caab94190b257c1d0254",
+  "image_ref": "ghcr.io/approaching-ai/qwen36-gb10@sha256:d4e9505469af37e7c65b83a8e9a6b3025173ab9836366443eacee2dbf0493ae7",
+  "independent_physical_machine_attested": true,
+  "machine_id": "candidate-30511476094-3",
+  "profiles": {
+    "cache-off": {
+      "compose_sha256": "822e9abf00b7aed1904f30cb17e4a4d300a842336684731fa7a18509f5d074a1",
+      "environment": "releases/v1.0.0/evidence/56215dd07ed12cdc7a840990736efa1a52c274e4d5d740a772e78871ec37dacf-cache-off-environment.json",
+      "environment_sha256": "56215dd07ed12cdc7a840990736efa1a52c274e4d5d740a772e78871ec37dacf",
+      "profile_sha256": "6c2884fbda1eacfbf008f242cfe3ba847f3b0654a82c0acb6d9af587464994cb",
+      "raw_results": "releases/v1.0.0/evidence/96fd85b802aa78c214a04515da00d3f2c3360a4f23a28b6f52aa1ceceb326d0a-cache-off-certification-raw.json",
+      "raw_results_sha256": "96fd85b802aa78c214a04515da00d3f2c3360a4f23a28b6f52aa1ceceb326d0a",
+      "status": "REPRODUCED",
+      "workload_sha256": "295b21b8d1d42139ccbe172b4fa141809674811f9a5e6ca96bb311a064041f6f"
+    },
+    "cache-on": {
+      "compose_sha256": "53f5538ebaf9b0d79d0bdcea8699f0be684c9148edc798d847db7a659a98cb96",
+      "environment": "releases/v1.0.0/evidence/bdd0adefce51f82d978db2f543f8da5b96ae19d18bbeb30d10b88750964a339a-cache-on-environment.json",
+      "environment_sha256": "bdd0adefce51f82d978db2f543f8da5b96ae19d18bbeb30d10b88750964a339a",
+      "profile_sha256": "ad6ea1c5de8f509a15041f9bed0e0466a7a7bf503cd2c70ad45cc883128bee34",
+      "raw_results": "releases/v1.0.0/evidence/cf603bf04ec719dc4d2d78e42549d068a0b3a6c89fed7badfe1181a900411022-cache-on-certification-raw.json",
+      "raw_results_sha256": "cf603bf04ec719dc4d2d78e42549d068a0b3a6c89fed7badfe1181a900411022",
+      "status": "REPRODUCED",
+      "workload_sha256": "295b21b8d1d42139ccbe172b4fa141809674811f9a5e6ca96bb311a064041f6f"
+    }
+  },
+  "release": "v1.0.0",
+  "schema_version": 1
+}
