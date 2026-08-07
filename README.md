@@ -10,6 +10,19 @@ Full-BF16 Qwen3.6-35B-A3B inference for NVIDIA GB10 and DGX Spark, powered by
 a tuned SGLang runtime, Qwen3.6-35B-A3B-DFlash speculative decoding, and
 FlashInfer attention.
 
+## Live Three-Engine Comparison
+
+The same Qwen3.6-35B-A3B BF16 request is replayed side by side through vLLM,
+llama.cpp, and the GB10 specialized engine on one NVIDIA GB10. All three runs
+use the same prompt bytes, batch size 1, temperature 0, cross-request cache
+disabled, and real SSE arrival timing.
+
+[![Watch the NVIDIA GB10 three-engine comparison](assets/demos/gb10-three-engine-comparison.gif)](assets/demos/gb10-three-engine-comparison.mp4)
+
+[Watch the full-resolution MP4](assets/demos/gb10-three-engine-comparison.mp4).
+This recording is a visual comparison; the versioned reference evidence and
+certification status below remain authoritative.
+
 ## Reference Performance
 
 | Profile | Cache semantics | TTFT | Prefill | Decode |
