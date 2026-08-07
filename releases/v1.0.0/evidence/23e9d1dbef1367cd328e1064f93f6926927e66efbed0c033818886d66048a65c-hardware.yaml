@@ -1,0 +1,16 @@
+schema_version: 1
+os: linux
+architecture: arm64
+accelerator_pattern: (?:NVIDIA GB10|DGX Spark)
+driver_pattern: 580\.126\.09
+kernel_pattern: 6\.14\.0\-1015\-nvidia
+minimum_free_bytes: 160000000000
+cuda_version_pattern: 13\.0
+firmware_pattern: 9A\.0B\.0F\.00\.1D
+minimum_memory_mib: 120000
+minimum_available_memory_bytes: 80000000000
+maximum_temperature_c: 80
+require_nvidia_container_runtime: true
+power_supply_requirement: NVIDIA supplied 240W adapter
+device_identity_salt: df17efdd78d10d9e1724f25ad8fc5a754ab581191676678d9c7f3e08ce483318
+fingerprint_sha256: 922677d5e818639188e7336ce6a49016b6ccfe0541a3caab94190b257c1d0254

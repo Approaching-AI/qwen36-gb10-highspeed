@@ -87,18 +87,29 @@ def _candidate_paths(root: Path) -> list[Path]:
     return candidates if candidates is not None else _walk_candidates(root)
 
 
-def _is_large_release_evidence(relative: str) -> bool:
+def _release_evidence_filename(relative: str) -> str:
     parts = Path(relative).parts
-    return (
-        len(parts) == 4
-        and parts[0] == "releases"
-        and parts[2] == "evidence"
-        and parts[3]
-        in {
-            "sbom.spdx.json",
-            "vulnerability-report.json",
-        }
-    )
+    if (
+        len(parts) != 4
+        or parts[0] != "releases"
+        or parts[2] != "evidence"
+    ):
+        return ""
+    filename = parts[3]
+    if (
+        len(filename) > 65
+        and filename[64] == "-"
+        and all(character in "0123456789abcdef" for character in filename[:64])
+    ):
+        filename = filename[65:]
+    return filename
+
+
+def _is_large_release_evidence(relative: str) -> bool:
+    return _release_evidence_filename(relative) in {
+        "sbom.spdx.json",
+        "vulnerability-report.json",
+    }
 
 
 def find_violations(
@@ -161,9 +172,10 @@ def find_violations(
         except UnicodeDecodeError:
             continue
         structured_check = None
-        if path.name == "sbom.spdx.json":
+        document_name = _release_evidence_filename(relative) or path.name
+        if document_name == "sbom.spdx.json":
             structured_check = assert_public_spdx_document
-        elif path.name == "vulnerability-report.json":
+        elif document_name == "vulnerability-report.json":
             structured_check = assert_public_vulnerability_document
         if structured_check is not None:
             try:

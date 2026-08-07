@@ -1,6 +1,6 @@
 schema_version: 1
-state: pre-release
-release: UNRELEASED
+state: released
+release: v1.0.0
 model: Qwen3.6-35B-A3B
 draft_model: Qwen3.6-35B-A3B-DFlash
 precision: BF16
@@ -21,20 +21,20 @@ topics:
   - arm64
   - benchmark
 reference:
-  certification_level: PRIVATE_REFERENCE_VALIDATED
-  candidate: validation/private-reference/20260714T134918Z-eb706d230c41/candidate.json
+  certification_level: REPRODUCED_ON_SECOND_GB10
+  release_lock: releases/v1.0.0/release-lock.yaml
   cache_on:
-    decode_tps: 74.59870249548247
-    prefill_tps: 4262.99409807642
-    ttft_ms: 24815.927533000002
+    ttft_ms: 24921.324755499998
+    prefill_tps: 4243.634775313992
+    decode_tps: 70.92191368955393
   cache_on_hit:
-    decode_tps: 73.80338834423567
-    prefill_tps: 8294.742187483806
-    ttft_ms: 7900.908614000001
+    ttft_ms: 7936.652311999999
+    prefill_tps: 8257.385787318839
+    decode_tps: 69.93032355226073
   cache_off:
-    decode_tps: 74.07958192761424
-    prefill_tps: 4226.181122428368
-    ttft_ms: 25057.3594175
+    ttft_ms: 24975.711992999997
+    prefill_tps: 4226.270638990295
+    decode_tps: 71.08578384408693
 social_preview:
   source: assets/social-preview.svg
   image: assets/social-preview.png

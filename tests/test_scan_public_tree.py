@@ -160,6 +160,55 @@ def test_scan_allows_larger_machine_generated_release_evidence(
     assert scanner.find_violations(tmp_path) == []
 
 
+def test_scan_allows_content_addressed_large_release_evidence(
+    tmp_path: Path,
+) -> None:
+    scanner = load_scanner()
+    scanner.MAX_PUBLIC_FILE_BYTES = 100
+    scanner.MAX_RELEASE_EVIDENCE_BYTES = 1_000
+    digest = "a" * 64
+    report = (
+        tmp_path
+        / "releases/v1.0.0/evidence"
+        / f"{digest}-vulnerability-report.json"
+    )
+    report.parent.mkdir(parents=True)
+    report.write_text(
+        '{"matches":[],"ignoredMatches":[],"padding":"'
+        + ("x" * 120)
+        + '"}',
+        encoding="utf-8",
+    )
+
+    assert scanner.find_violations(tmp_path) == []
+
+
+def test_scan_structurally_checks_content_addressed_sbom(
+    tmp_path: Path,
+) -> None:
+    scanner = load_scanner()
+    digest = "b" * 64
+    sbom = (
+        tmp_path
+        / "releases/v1.0.0/evidence"
+        / f"{digest}-sbom.spdx.json"
+    )
+    sbom.parent.mkdir(parents=True)
+    curand_version = "10" + ".4.0.35"
+    sbom.write_text(
+        (
+            '{"spdxVersion":"SPDX-2.3","packages":['
+            f'{{"name":"nvidia-curand","versionInfo":"{curand_version}",'
+            '"externalRefs":[{"referenceType":"purl",'
+            f'"referenceLocator":"pkg:pypi/nvidia-curand@{curand_version}"'
+            "}]}]}"
+        ),
+        encoding="utf-8",
+    )
+
+    assert scanner.find_violations(tmp_path) == []
+
+
 def test_scan_rejects_generated_private_validation_directory(
     tmp_path: Path,
 ) -> None:

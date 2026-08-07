@@ -1,0 +1,87 @@
+{
+  "core": [
+    {
+      "completion_tokens": 512,
+      "decode_tps": 72.94570554222912,
+      "prefill_tps": 4954.057146984671,
+      "prompt_tokens": 65536,
+      "request": 0,
+      "round": 1,
+      "ttft_ms": 13228.753334
+    },
+    {
+      "completion_tokens": 510,
+      "decode_tps": 74.32119796818705,
+      "prefill_tps": 3542.627332367807,
+      "prompt_tokens": 130560,
+      "request": 1,
+      "round": 1,
+      "ttft_ms": 36854.00347
+    },
+    {
+      "completion_tokens": 512,
+      "decode_tps": 73.07438406493293,
+      "prefill_tps": 4919.618630374064,
+      "prompt_tokens": 65536,
+      "request": 0,
+      "round": 2,
+      "ttft_ms": 13321.357796999999
+    },
+    {
+      "completion_tokens": 510,
+      "decode_tps": 74.38583568229372,
+      "prefill_tps": 3588.565952841969,
+      "prompt_tokens": 130560,
+      "request": 1,
+      "round": 2,
+      "ttft_ms": 36382.221119999995
+    },
+    {
+      "completion_tokens": 512,
+      "decode_tps": 72.89315084525697,
+      "prefill_tps": 4912.638979400787,
+      "prompt_tokens": 65536,
+      "request": 0,
+      "round": 3,
+      "ttft_ms": 13340.284168
+    },
+    {
+      "completion_tokens": 510,
+      "decode_tps": 74.41154666547446,
+      "prefill_tps": 3579.108834304132,
+      "prompt_tokens": 130560,
+      "request": 1,
+      "round": 3,
+      "ttft_ms": 36478.354262
+    }
+  ],
+  "supplemental": [
+    {
+      "completion_tokens": 512,
+      "decode_tps": 72.81293798692091,
+      "prefill_tps": 8200.31982616211,
+      "prompt_tokens": 65536,
+      "request": 0,
+      "round": 1,
+      "ttft_ms": 7991.8834130000005
+    },
+    {
+      "completion_tokens": 512,
+      "decode_tps": 72.79215174404546,
+      "prefill_tps": 8224.4120594167,
+      "prompt_tokens": 65536,
+      "request": 0,
+      "round": 2,
+      "ttft_ms": 7968.472339
+    },
+    {
+      "completion_tokens": 512,
+      "decode_tps": 72.96354735962231,
+      "prefill_tps": 8226.159955946141,
+      "prompt_tokens": 65536,
+      "request": 0,
+      "round": 3,
+      "ttft_ms": 7966.779196
+    }
+  ]
+}
